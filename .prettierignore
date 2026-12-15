@@ -1,0 +1,15 @@
+node_modules
+package-lock.json
+.expo
+dist
+coverage
+android
+ios
+supabase/.temp
+supabase/.branches
+assets
+docs/*.docx
+*.png
+*.sql
+*.ttf
+supabase/config.jsonc

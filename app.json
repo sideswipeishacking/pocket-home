@@ -1,0 +1,63 @@
+{
+  "expo": {
+    "name": "Pocket Home",
+    "slug": "pocket-home",
+    "version": "0.1.0",
+    "scheme": "pockethome",
+    "orientation": "default",
+    "icon": "./assets/brand/icon.png",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#0E1430",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "xyz.snapstudios.pockethome",
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "xyz.snapstudios.pockethome",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/brand/derived/adaptive-icon-foreground-safe.png",
+        "backgroundColor": "#0E1430"
+      }
+    },
+    "web": {
+      "output": "single",
+      "favicon": "./assets/brand/derived/favicon-196.png"
+    },
+    "plugins": [
+      "expo-router",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/brand/derived/splash-mark.png",
+          "imageWidth": 200,
+          "resizeMode": "contain",
+          "backgroundColor": "#0E1430"
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/brand/derived/notification-icon-96.png",
+          "color": "#57C8F2"
+        }
+      ],
+      "expo-secure-store",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Pocket Home uses the camera to scan product barcodes and photograph your own receipts.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      "expo-localization"
+    ],
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    }
+  }
+}
