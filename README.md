@@ -106,6 +106,15 @@ npx supabase db push             # apply migrations to the linked hosted project
 Every table has row level security scoped to the signed-in user. Stock is only ever changed
 through `stock_events`.
 
+## Deployment status (2026-12-16)
+
+- **GitHub**: public repository `sideswipeishacking/pocket-home`.
+- **EAS**: project `@snap-studios-llc/pocket-home` linked (`extra.eas.projectId`), EAS Update
+  configured. No builds have been started.
+- **Supabase**: the hosted project in the SNAP Studios LLC organisation has **not been created
+  yet**. Until it exists and the steps below are done, builds can only talk to a local stack, and
+  the EAS environments have no `EXPO_PUBLIC_SUPABASE_*` values.
+
 ## Hosted setup
 
 1. Link and migrate: `npx supabase link --project-ref <ref>`, then `npx supabase db push`.
@@ -147,6 +156,9 @@ npx eas-cli@latest update --channel preview --message "..."   # JS-only over-the
 - **Server push** needs push credentials in EAS: an APNs key (EAS can create it during the iOS
   build) and an FCM V1 service-account key for Android (from a Firebase project). Neither is set
   up yet. Local notifications, the default, need neither.
+- Building a release APK **locally on Windows** can fail in CMake with "No such file or
+  directory": the C++ build paths pass Windows' 260-character limit. EAS builds are not affected.
+  Locally, build from a short folder such as `C:\ph`.
 - `ios/` and `android/` are generated (Continuous Native Generation). Change native behaviour in
   `app.json` and config plugins only.
 
@@ -267,6 +279,8 @@ development build against the local Supabase stack:
 - Notification permission flow, exact-alarm permission, reminders scheduled as exact alarms,
   stock alert held until quiet hours end.
 - Android widgets Today and Rooms render, update after sign-in/out, and open the right screen.
+- A local **release** build (bundled JS, Hermes, no dev tools) installs and runs signed in; the
+  Stock widget is added without a configuration screen and renders from the headless task.
 - Tablet layouts at 853x1428 dp (portrait) and 1904x853 dp (landscape): navigation rail and
   multi-column layouts.
 - Accessibility audit of every screen through the Android accessibility tree: all controls
@@ -289,9 +303,8 @@ development build against the local Supabase stack:
   background task but were not exercised on the emulator. On iOS, iOS decides whether the app is
   woken for them when it was closed.
 - **Maestro flows were written, not run**: Maestro is not installed on the development machine.
-- **The Stock widget and the tablet Overview widget** were not placed on the emulator after the
-  last native change (the Stock widget's configuration screen was removed from `app.json` and
-  needs a rebuild to disappear from installed builds).
+- **The tablet Overview widget** is only offered on wide screens and was not placed on the
+  emulator.
 - **Debug builds only**: adding a widget while a debug build runs can crash the React Native
   inspector connection, and Android may show a "nearby devices" prompt for the dev client.
   Neither occurs in preview or production builds.
