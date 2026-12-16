@@ -1,0 +1,13 @@
+# Opens the app and signs in only if the sign-in screen is showing.
+appId: xyz.snapstudios.pockethome
+---
+- launchApp
+- extendedWaitUntil:
+    visible:
+      id: 'sign-in-username|today-screen'
+    timeout: 30000
+- runFlow:
+    when:
+      visible:
+        id: 'sign-in-username'
+    file: sign-in-steps.yaml

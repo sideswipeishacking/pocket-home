@@ -9,12 +9,23 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { SetupRequired } from '@/components/SetupRequired';
+import { useAppData } from '@/features/app/useAppData';
 import { startAuthListener, useAuthStore } from '@/features/auth/session-store';
 import { backendConfig } from '@/lib/env';
 import { queryClient } from '@/lib/queryClient';
-import { colors, fontAssets } from '@/theme';
+import { colors, fontAssets, fontFamily } from '@/theme';
 
 void SplashScreen.preventAutoHideAsync().catch(() => undefined);
+
+/** Header for pushed screens: raised bar, pixel title, system back button. */
+const stackHeader = {
+  headerShown: true,
+  headerStyle: { backgroundColor: colors.bg.raised },
+  headerTintColor: colors.text.primary,
+  headerTitleStyle: { fontFamily: fontFamily.pixel, fontSize: 18 },
+  headerShadowVisible: false,
+  headerBackButtonDisplayMode: 'minimal',
+} as const;
 
 const navigationTheme = {
   ...DarkTheme,
@@ -31,12 +42,17 @@ const navigationTheme = {
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts(fontAssets);
   const status = useAuthStore((state) => state.status);
+  const data = useAppData();
 
   useEffect(() => {
     startAuthListener();
   }, []);
 
-  const ready = (fontsLoaded || fontError !== null) && status !== 'loading';
+  // Signed in: wait until the local database belongs to this account before showing data.
+  const ready =
+    (fontsLoaded || fontError !== null) &&
+    status !== 'loading' &&
+    (status !== 'signedIn' || data.ready);
 
   useEffect(() => {
     if (ready) void SplashScreen.hideAsync().catch(() => undefined);
@@ -70,6 +86,23 @@ export default function RootLayout() {
                 <Stack.Protected guard={status === 'signedIn'}>
                   <Stack.Screen name="(tabs)" />
                   <Stack.Screen name="settings" />
+                  <Stack.Screen name="room/[id]" options={{ ...stackHeader, title: 'Room' }} />
+                  <Stack.Screen name="item/[id]" options={{ ...stackHeader, title: 'Item' }} />
+                  <Stack.Screen name="item/new" options={{ ...stackHeader, title: 'Add item' }} />
+                  <Stack.Screen name="search" options={{ ...stackHeader, title: 'Find' }} />
+                  <Stack.Screen name="list/[id]" options={{ ...stackHeader, title: 'List' }} />
+                  <Stack.Screen
+                    name="receipt/[id]"
+                    options={{ ...stackHeader, title: 'Receipt' }}
+                  />
+                  <Stack.Screen
+                    name="tasks"
+                    options={{ ...stackHeader, title: 'Tasks & calendar' }}
+                  />
+                  <Stack.Screen
+                    name="permission"
+                    options={{ ...stackHeader, title: 'Reminders', presentation: 'modal' }}
+                  />
                 </Stack.Protected>
                 <Stack.Protected guard={status !== 'signedIn'}>
                   <Stack.Screen name="(auth)" />

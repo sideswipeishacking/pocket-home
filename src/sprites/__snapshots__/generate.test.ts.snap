@@ -1,0 +1,109 @@
+// Jest Snapshot v1, https://jestjs.io/docs/snapshot-testing
+
+exports[`generateSprite snapshot: Basmati Rice 1`] = `
+"box 4241898945
+................
+...oooooooooo...
+..occcccccccco..
+..occcccccccco..
+..o#######===o..
+..o#######===o..
+..o#######===o..
+..o#######===o..
+..oLLLLLLLLLLo..
+..oLLLLLLLLLLo..
+..oLLLLLLLLLLo..
+..o#######===o..
+..o#######===o..
+..o#######===o..
+..o#######===o..
+...oooooooooo..."
+`;
+
+exports[`generateSprite snapshot: Erdbeeren 1`] = `
+"punnet 333959403
+................
+................
+.....oo..oo.....
+....occoocco....
+...occcccccco...
+..occcccccccco..
+.o#######=====o.
+.o#######=====o.
+..oLLLLLLLLLLo..
+..oLLLLLLL*LLo..
+..o######====o..
+..o######====o..
+..o######====o..
+...o#####===o...
+....oooooooo....
+................"
+`;
+
+exports[`generateSprite snapshot: Spülmittel 1`] = `
+"box 131758476
+................
+...oooooooooo...
+..occcccccccco..
+..occcccccccco..
+..o######====o..
+..o######====o..
+..oLLLLLL*L*Lo..
+..oLLLLLLLLLLo..
+..o######====o..
+..o######====o..
+..o######====o..
+..o######====o..
+..o######====o..
+..o######====o..
+..o######====o..
+...oooooooooo..."
+`;
+
+exports[`generateSprite snapshot: Toilet paper 1`] = `
+"bag 2505315818
+................
+....oooooooo....
+...occcccccco...
+...o######==o...
+..o#######===o..
+..o#######===o..
+..o#######===o..
+..o#######===o..
+..o#######===o..
+..o#######===o..
+..oLLLLL*LLLLo..
+..oLLLLLLLLLLo..
+..o#######===o..
+..o#######===o..
+...o######==o...
+....oooooooo...."
+`;
+
+exports[`generateSprite snapshot: Vollmilch 1`] = `
+"jar 3503389391
+................
+.....oooooo.....
+....occcccco....
+....occcccco....
+...o#####===o...
+..o######====o..
+..o######====o..
+..o######====o..
+..o######====o..
+..oLLLL*LLLLLo..
+..oL*LLLLLLLLo..
+..o######====o..
+..o######====o..
+..o######====o..
+...o#####===o...
+....oooooooo...."
+`;
+
+exports[`hashing mulberry32 is deterministic and in [0, 1) 1`] = `
+[
+  0.6011037519201636,
+  0.44829055899754167,
+  0.8524657934904099,
+]
+`;

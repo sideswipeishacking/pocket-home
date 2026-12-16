@@ -1,0 +1,28 @@
+# Android only (setAirplaneMode has no effect on iOS). Records stock changes with no network,
+# then reconnects and waits for the outbox to drain. Duplicate checks on the server side are in
+# the integration tests and the README's manual offline check.
+appId: xyz.snapstudios.pockethome
+tags:
+  - offline
+---
+- runFlow:
+    file: add-item.yaml
+    env:
+      ITEM_NAME: Maestro offline beans
+- setAirplaneMode: enabled
+- tapOn:
+    id: 'item-opened'
+- assertVisible:
+    id: 'item-quantity'
+    text: '2 unopened.*'
+- tapOn:
+    id: 'item-used'
+- tapOn:
+    id: 'tab-home'
+- extendedWaitUntil:
+    visible: 'Offline.*to sync'
+    timeout: 15000
+- setAirplaneMode: disabled
+- extendedWaitUntil:
+    notVisible: '.*to sync'
+    timeout: 60000

@@ -1,0 +1,308 @@
+/** Receipts: lines from the user's own text, matching, review, and one confirm that adds stock once. */
+import { and, asc, desc, eq } from 'drizzle-orm';
+
+import { getDb } from '@/db/client';
+import { newId, nowIso } from '@/db/ids';
+import { commit, type Change } from '@/db/mutate';
+import {
+  products,
+  receiptLines,
+  receipts,
+  shoppingListItems,
+  stockItems,
+  type Receipt,
+  type ReceiptLine,
+  type StockItem,
+} from '@/db/schema';
+import { eventChanges } from '@/features/inventory/repo';
+import { applyDelta } from '@/features/inventory/stock-state';
+import { currentUserId } from '@/lib/user';
+
+import { AUTO_ACCEPT, bestMatch, normalise } from './match';
+import { parseReceiptText } from './parse';
+
+export function queryReceipts(): Receipt[] {
+  return getDb().select().from(receipts).orderBy(desc(receipts.purchased_at)).all();
+}
+
+export function queryReceipt(id: string): Receipt | null {
+  return getDb().select().from(receipts).where(eq(receipts.id, id)).get() ?? null;
+}
+
+export function queryLines(receiptId: string): ReceiptLine[] {
+  return getDb()
+    .select()
+    .from(receiptLines)
+    .where(eq(receiptLines.receipt_id, receiptId))
+    .orderBy(asc(receiptLines.sort_order))
+    .all();
+}
+
+export function createReceipt(
+  listId: string | null = null,
+  retailer: string | null = null,
+): string {
+  const id = newId();
+  commit([
+    {
+      entity: 'receipts',
+      op: 'put',
+      row: {
+        id,
+        user_id: currentUserId(),
+        retailer,
+        purchased_at: nowIso(),
+        total_cents: null,
+        deposit_cents: 0,
+        discount_cents: 0,
+        image_path: null,
+        parse_state: 'pending',
+        confirmed_at: null,
+        list_id: listId,
+        raw_text: null,
+        created_at: nowIso(),
+      },
+    },
+  ]);
+  return id;
+}
+
+export function updateReceipt(id: string, values: Partial<Omit<Receipt, 'id' | 'user_id'>>) {
+  commit([{ entity: 'receipts', op: 'patch', key: { id }, values }]);
+}
+
+/** Text the user's own past confirmed receipts mapped to a product. */
+function learnedMatches(): Map<string, string> {
+  const map = new Map<string, string>();
+  const rows = getDb()
+    .select({ line: receiptLines, receipt: receipts })
+    .from(receiptLines)
+    .innerJoin(receipts, eq(receipts.id, receiptLines.receipt_id))
+    .all();
+  for (const { line, receipt } of rows) {
+    if (receipt.parse_state === 'confirmed' && line.product_id)
+      map.set(normalise(line.raw_text.split('\n')[0] ?? ''), line.product_id);
+  }
+  return map;
+}
+
+/** Replace the receipt's lines with the parsed text and match them. Confirmed receipts are locked. */
+export function applyReceiptText(
+  receiptId: string,
+  text: string,
+): { lines: number; skipped: string[] } {
+  const receipt = queryReceipt(receiptId);
+  if (!receipt || receipt.parse_state === 'confirmed') return { lines: 0, skipped: [] };
+  const parsed = parseReceiptText(text);
+  const candidates = getDb()
+    .select()
+    .from(products)
+    .all()
+    .map((p) => ({ id: p.id, name: p.name, brand: p.brand }));
+  const learned = learnedMatches();
+  const userId = currentUserId();
+  const changes: Change[] = queryLines(receiptId).map((l) => ({
+    entity: 'receipt_lines' as const,
+    op: 'delete' as const,
+    key: { id: l.id },
+  }));
+  parsed.lines.forEach((line, index) => {
+    const match = line.kind === 'item' ? bestMatch(line.name, candidates, learned) : null;
+    changes.push({
+      entity: 'receipt_lines',
+      op: 'put',
+      row: {
+        id: newId(),
+        user_id: userId,
+        receipt_id: receiptId,
+        raw_text:
+          line.kind === 'item'
+            ? line.name
+            : `${line.kind === 'deposit' ? '[Deposit] ' : '[Discount] '}${line.name}`,
+        product_id: match?.productId ?? null,
+        quantity: line.quantity,
+        unit_price_cents: line.unitPriceCents,
+        line_total_cents: line.totalCents,
+        confidence: match?.confidence ?? null,
+        needs_review: line.kind === 'item' ? !(match && match.confidence >= AUTO_ACCEPT) : false,
+        sort_order: index,
+        location_id: null,
+      },
+    });
+  });
+  changes.push({
+    entity: 'receipts',
+    op: 'patch',
+    key: { id: receiptId },
+    values: {
+      raw_text: text,
+      parse_state: 'parsed',
+      total_cents: parsed.totalCents ?? parsed.computedCents,
+      deposit_cents: parsed.depositCents,
+      discount_cents: parsed.discountCents,
+      ...(parsed.date ? { purchased_at: new Date(`${parsed.date}T12:00:00`).toISOString() } : {}),
+    },
+  });
+  commit(changes);
+  return { lines: parsed.lines.length, skipped: parsed.skipped };
+}
+
+export function addManualLine(
+  receiptId: string,
+  name: string,
+  quantity: number,
+  totalCents: number,
+) {
+  const lines = queryLines(receiptId);
+  const candidates = getDb()
+    .select()
+    .from(products)
+    .all()
+    .map((p) => ({ id: p.id, name: p.name, brand: p.brand }));
+  const match = bestMatch(name, candidates, learnedMatches());
+  commit([
+    {
+      entity: 'receipt_lines',
+      op: 'put',
+      row: {
+        id: newId(),
+        user_id: currentUserId(),
+        receipt_id: receiptId,
+        raw_text: name.trim(),
+        product_id: match?.productId ?? null,
+        quantity,
+        unit_price_cents: quantity > 0 ? Math.round(totalCents / quantity) : totalCents,
+        line_total_cents: totalCents,
+        confidence: match?.confidence ?? null,
+        needs_review: !(match && match.confidence >= AUTO_ACCEPT),
+        sort_order: Math.max(-1, ...lines.map((l) => l.sort_order)) + 1,
+        location_id: null,
+      },
+    },
+    { entity: 'receipts', op: 'patch', key: { id: receiptId }, values: { parse_state: 'manual' } },
+  ]);
+}
+
+export function updateLine(
+  id: string,
+  values: Partial<
+    Pick<
+      ReceiptLine,
+      | 'product_id'
+      | 'quantity'
+      | 'line_total_cents'
+      | 'unit_price_cents'
+      | 'location_id'
+      | 'needs_review'
+      | 'confidence'
+    >
+  >,
+) {
+  commit([{ entity: 'receipt_lines', op: 'patch', key: { id }, values }]);
+}
+
+export function deleteLine(id: string) {
+  commit([{ entity: 'receipt_lines', op: 'delete', key: { id } }]);
+}
+
+export function isAdjustment(line: ReceiptLine): boolean {
+  return line.raw_text.startsWith('[Deposit]') || line.raw_text.startsWith('[Discount]');
+}
+
+/**
+ * Confirm once: every matched line adds its quantity to stock as a purchase event whose
+ * client_id is derived from the receipt line, so a retry or a second tap can't add it twice.
+ */
+export function confirmReceipt(
+  receiptId: string,
+): { added: number; unresolved: number } | 'already' {
+  const receipt = queryReceipt(receiptId);
+  if (!receipt) return { added: 0, unresolved: 0 };
+  if (receipt.parse_state === 'confirmed') return 'already';
+  const db = getDb();
+  const userId = currentUserId();
+  const lines = queryLines(receiptId).filter((l) => !isAdjustment(l));
+  const changes: Change[] = [];
+  let added = 0;
+  // Items as they will be after the earlier lines of this receipt (two lines can hit one item).
+  const working = new Map<string, StockItem>();
+  for (const line of lines) {
+    if (!line.product_id || line.needs_review) continue;
+    const product = db.select().from(products).where(eq(products.id, line.product_id)).get();
+    if (!product) continue;
+    const quantity =
+      line.quantity && line.quantity > 0 ? Math.max(1, Math.round(line.quantity)) : 1;
+    const existingAny = db
+      .select()
+      .from(stockItems)
+      .where(eq(stockItems.product_id, product.id))
+      .all();
+    const locationId = line.location_id ?? existingAny[0]?.location_id ?? null;
+    const key = `${product.id}|${locationId ?? ''}`;
+    let item = working.get(key) ?? existingAny.find((i) => i.location_id === locationId);
+    if (!item) {
+      item = {
+        id: newId(),
+        user_id: userId,
+        product_id: product.id,
+        location_id: locationId,
+        unopened: 0,
+        open_fraction: 0,
+        state: 'unknown',
+        updated_at: nowIso(),
+      };
+      changes.push({ entity: 'stock_items', op: 'put', row: item });
+    }
+    changes.push(
+      ...eventChanges(
+        item,
+        product.min_unopened,
+        quantity,
+        0,
+        'purchase',
+        `receipt:${receiptId}:${line.id}`,
+      ),
+    );
+    working.set(key, { ...item, ...applyDelta(item, quantity, 0, product.min_unopened) });
+    added += 1;
+  }
+  if (receipt.list_id) {
+    const listItems = db
+      .select()
+      .from(shoppingListItems)
+      .where(and(eq(shoppingListItems.list_id, receipt.list_id)))
+      .all();
+    for (const line of lines) {
+      const listItem = listItems.find((li) => li.product_id && li.product_id === line.product_id);
+      if (listItem) {
+        changes.push({
+          entity: 'shopping_list_items',
+          op: 'patch',
+          key: { id: listItem.id },
+          values: { state: 'purchased', actual_price_cents: line.unit_price_cents },
+        });
+      }
+    }
+  }
+  changes.push({
+    entity: 'receipts',
+    op: 'patch',
+    key: { id: receiptId },
+    values: { parse_state: 'confirmed', confirmed_at: nowIso() },
+  });
+  // The local stock row must exist before its event is applied locally: commit in order.
+  commit(changes);
+  return { added, unresolved: lines.filter((l) => !l.product_id || l.needs_review).length };
+}
+
+export function deleteReceipt(id: string) {
+  const lines = queryLines(id);
+  commit([
+    ...lines.map((l) => ({
+      entity: 'receipt_lines' as const,
+      op: 'delete' as const,
+      key: { id: l.id },
+    })),
+    { entity: 'receipts', op: 'delete', key: { id } },
+  ]);
+}

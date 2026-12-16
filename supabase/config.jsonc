@@ -459,6 +459,14 @@
     }
   },
 
+  // send-reminders is called by pg_cron, not by a signed-in user: it checks its own
+  // x-cron-secret header instead of a JWT.
+  "functions": {
+    "send-reminders": {
+      "verify_jwt": false
+    }
+  },
+
   "edge_runtime": {
     "enabled": true,
     // Supported request policies: `oneshot`, `per_worker`.

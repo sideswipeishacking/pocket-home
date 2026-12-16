@@ -1,0 +1,15 @@
+# Sign in from a clean install with a username and password.
+appId: xyz.snapstudios.pockethome
+tags:
+  - auth
+---
+- launchApp:
+    clearState: true
+- extendedWaitUntil:
+    visible:
+      id: 'sign-in-username'
+    timeout: 30000
+- assertVisible: 'Welcome home'
+- runFlow: subflows/sign-in-steps.yaml
+- assertVisible:
+    id: 'today-screen'

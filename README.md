@@ -1,75 +1,202 @@
 # Pocket Home
 
-A pixel-art home organiser for one household: inventory, shopping, receipts, chores and money.
-Expo (SDK 58) + TypeScript + Supabase, one codebase for iOS and Android phones and tablets.
+A pixel-art home organiser for one household: inventory, shopping, receipts, chores, reminders
+and money. Expo SDK 58 + TypeScript + Supabase, one codebase for iOS and Android phones and
+tablets, with home-screen widgets on both platforms.
 
-**Status: milestone 1 of 11.** Scaffold, theme, navigation, Supabase client and username sign-in
-are done. Tabs show honest empty states: no feature data exists yet, and nothing in the app is
-demo data. The [delivery plan](#milestones) lists what comes next.
+Nothing in the app is demo data. Every count, price and budget comes from what you record, and
+"not counted yet" is shown as such rather than as zero.
+
+## What it does
+
+- **Home**: rooms, cabinets and shelves; products with procedurally drawn pixel sprites; counts
+  of unopened and open packs; minimums, "important" items and a usage forecast. Add items by
+  barcode, label photo or typing. Stocktakes and corrections are recorded as events.
+- **Shop**: shopping lists per shop, a trip mode with budget, and receipts from your own photo or
+  typed/pasted lines. Receipt lines are matched to products, confirmed once and added to stock
+  once. No retailer scraping and no unofficial retailer APIs.
+- **Today and Tasks**: chores with recurrence rules, airing times derived from your school
+  timetable, waste collection, weekend prep, and a day strip.
+- **Alerts and reminders**: low/out/forecast stock alerts, chore and waste reminders, a daily
+  digest, quiet hours (default 21:30-06:00), local notifications by default with an optional
+  server push fallback.
+- **Money**: monthly spending from confirmed receipts, budgets, trips and a six-month chart.
+- **Widgets**: Today, Rooms and Stock on Android (plus a wide tablet overview); Today and Rooms
+  on iOS.
+- **Offline first**: the app opens and works with no network and syncs once it reconnects. See
+  [ADR 0003](docs/decisions/0003-offline-first-sync.md).
 
 ## Requirements
 
 - Node 22 and npm (the repo uses `package-lock.json`)
 - Docker Desktop, for the local Supabase stack
-- Android Studio emulator or a phone with a **development build** (`expo-dev-client` is
-  installed; widgets and other native modules need it). Running the app in Expo Go has not been
-  tried.
+- A **development build** (`expo-dev-client`). Expo Go cannot run this app: it uses native
+  modules (widgets, SQLite, secure store, notifications tasks).
+- Android: Android Studio with an emulator, or a phone. iOS: a Mac with Xcode, or EAS Build.
 
 ## Run it locally
 
 ```powershell
 npm install
-copy .env.example .env          # then fill in the two values, see below
-npm run db:start                # local Supabase in Docker; prints URL and keys
+copy .env.example .env                                   # fill in the two values below
+npm run db:start                                         # local Supabase in Docker
 copy supabase\functions\.env.example supabase\functions\.env.local
-npm run functions:serve         # serves the auth edge functions (leave running)
-npm run web                     # web preview, or: npm start (dev build)
+npm run functions:serve                                  # edge functions; leave running
+npx expo run:android                                     # builds and installs the dev client
 ```
 
-`.env` needs:
+After the first native build, `npm start` is enough until native config changes (app.json
+plugins, widgets, permissions, new native modules), which need `npx expo run:android` again.
 
-| Variable                   | Local value                                                                        |
-| -------------------------- | ---------------------------------------------------------------------------------- |
-| `EXPO_PUBLIC_SUPABASE_URL` | `http://127.0.0.1:54321` (Android emulator: run `adb reverse tcp:54321 tcp:54321`) |
-| `EXPO_PUBLIC_SUPABASE_KEY` | the **publishable** key from `npx supabase status` (never the secret/service key)  |
-
-Without these two values the app shows a "Setup required" screen instead of crashing.
-
-`supabase/functions/.env.local` holds `POCKETHOME_SIGNUPS_OPEN=true`. On a hosted project set it
-with `npx supabase secrets set POCKETHOME_SIGNUPS_OPEN=true`, and set it back to `false` once your
-account exists: Pocket Home is for one household, so new sign-ups are closed by default.
-
-## Checks
+On an Android emulator, forward the ports so the app can reach your machine:
 
 ```powershell
-npm run check              # tsc --noEmit, expo lint, prettier --check, unit tests
-npm run test:integration   # auth end to end against the LOCAL stack (db:start + functions:serve)
+adb reverse tcp:8081 tcp:8081
+adb reverse tcp:54321 tcp:54321
+```
+
+## Environment variables
+
+### App (`.env`, and EAS environments for builds)
+
+| Variable                   | Value                                                                                 |
+| -------------------------- | ------------------------------------------------------------------------------------- |
+| `EXPO_PUBLIC_SUPABASE_URL` | Local: `http://127.0.0.1:54321`. Hosted: `https://<project-ref>.supabase.co`          |
+| `EXPO_PUBLIC_SUPABASE_KEY` | The **publishable** key (`sb_publishable_...`). Never the secret or service-role key. |
+
+Only `EXPO_PUBLIC_*` values reach the app bundle. Without them the app shows a "Setup required"
+screen instead of crashing.
+
+### Edge function secrets (`supabase/functions/.env.local`, `supabase secrets set` when hosted)
+
+| Secret                    | Used by          | Purpose                                                                      |
+| ------------------------- | ---------------- | ---------------------------------------------------------------------------- |
+| `POCKETHOME_SIGNUPS_OPEN` | `auth-sign-up`   | `true` to allow creating an account. Set back to `false` once yours exists.  |
+| `CRON_SECRET`             | `send-reminders` | Shared secret the cron job sends. Must equal the Vault secret below.         |
+| `EXPO_ACCESS_TOKEN`       | `send-reminders` | Optional Expo access token for the Push API (needed if push security is on). |
+| `EXPO_PUSH_DRY_RUN`       | `send-reminders` | `1` locally: build the messages but do not call the Push API.                |
+
+### Vault secrets (hosted database only)
+
+`pg_cron` calls `send-reminders` every five minutes only once both exist:
+
+```sql
+select vault.create_secret('https://<project-ref>.supabase.co', 'pocket_home_project_url');
+select vault.create_secret('<same value as CRON_SECRET>', 'pocket_home_cron_secret');
+```
+
+## Database and migrations
+
+Migrations live in `supabase/migrations/` and are applied in order:
+
+| Migration                            | What it adds                                                                                    |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| `20261215120000_auth_profiles`       | profiles, username rules, rate limits, `resolve_login_email` (service only)                     |
+| `20261215130000_household_schema`    | locations, products, stock items and events, lists, receipts, chores, budgets, sync outbox, RLS |
+| `20261215140000_server_reminders`    | `sent_notifications`, `pg_cron` + `pg_net` job for server push                                  |
+| `20261215150000_household_time_zone` | the household's time zone for server-side scheduling                                            |
+| `20261215160000_stocktake_counts`    | stocktake/correction events that record a count, including zero                                 |
+
+```powershell
+npx supabase migration up        # apply new migrations to the running local stack
+npm run db:reset                 # rebuild the local database from scratch (deletes local data)
+npx supabase db push             # apply migrations to the linked hosted project
+```
+
+Every table has row level security scoped to the signed-in user. Stock is only ever changed
+through `stock_events`.
+
+## Hosted setup
+
+1. Link and migrate: `npx supabase link --project-ref <ref>`, then `npx supabase db push`.
+2. Deploy functions: `npx supabase functions deploy` (all four: `auth-sign-in`,
+   `auth-sign-up`, `auth-password-reset`, `send-reminders`).
+3. Set function secrets: `npx supabase secrets set POCKETHOME_SIGNUPS_OPEN=true CRON_SECRET=...`.
+4. Create the two Vault secrets above (SQL editor).
+5. Mirror `supabase/config.jsonc` in the dashboard (Authentication): public sign-ups **off**,
+   minimum password length 10, "secure email change" off, and paste the two templates from
+   `supabase/templates/` (they send 6-digit codes, not links).
+6. Recovery emails need custom SMTP: Supabase's default sender only reaches project members,
+   about 2 emails per hour.
+7. Create your account in the app, then `npx supabase secrets set POCKETHOME_SIGNUPS_OPEN=false`.
+
+## Builds (EAS)
+
+Owner `snap-studios-llc`, project slug `pocket-home`. Profiles in `eas.json`:
+
+| Profile                 | What it is                                                                         | Distribution |
+| ----------------------- | ---------------------------------------------------------------------------------- | ------------ |
+| `development`           | dev client, Android APK                                                            | internal     |
+| `development-simulator` | dev client for the iOS simulator                                                   | internal     |
+| `preview`               | release build, bundled JS, update channel `preview`, APK                           | internal     |
+| `production`            | store build (AAB / App Store), channel `production`, auto-incremented build number | store        |
+
+```powershell
+npx eas-cli@latest build --profile preview --platform all
+npx eas-cli@latest build --profile production --platform all
+npx eas-cli@latest update --channel preview --message "..."   # JS-only over-the-air update
+```
+
+- Each profile reads the EAS environment of the same name (`development`, `preview`,
+  `production`); set `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_KEY` there with
+  `npx eas-cli@latest env:create`.
+- **iOS signing**: the widget is an app extension (`xyz.snapstudios.pockethome.widget`) sharing the
+  App Group `group.xyz.snapstudios.pockethome` with the app. The `expo-widgets` plugin declares it
+  in `extra.eas.build.experimental.ios.appExtensions`, so EAS creates both provisioning profiles
+  and the App Group on the first iOS build. That build needs an Apple Developer account login.
+- **Server push** needs push credentials in EAS: an APNs key (EAS can create it during the iOS
+  build) and an FCM V1 service-account key for Android (from a Firebase project). Neither is set
+  up yet. Local notifications, the default, need neither.
+- `ios/` and `android/` are generated (Continuous Native Generation). Change native behaviour in
+  `app.json` and config plugins only.
+
+## Checks and tests
+
+```powershell
+npm run check              # tsc --noEmit, expo lint, prettier --check, unit + component tests
+npm run test:integration   # against the LOCAL stack only (db:start + functions:serve)
 npx expo-doctor
 ```
 
-The integration tests refuse to run against anything but `127.0.0.1`/`localhost`.
+- **Unit tests** (Jest): sprite generator, forecast, stock state, chore rules across daylight
+  saving changes (Europe/Vienna and US dates), quiet hours, notification scheduling, alert engine,
+  receipt parsing, money formatting, credentials, secure storage, theme contrast, and the
+  offline sync path (record offline, lost response, resend, no duplicates).
+- **Component tests** (React Native Testing Library): item detail, receipt review, time input.
+- **Integration tests**: auth, household data and `apply_sync_ops`, and `send-reminders`. They
+  refuse to run against anything but `127.0.0.1`/`localhost`.
+- **End-to-end flows** (Maestro, in `.maestro/`): sign-in, add item, complete a chore, confirm a
+  receipt, and an Android offline flow. Run them against a preview or production build, not the
+  dev client:
+
+  ```powershell
+  maestro test .maestro -e PH_USERNAME=<username> -e PH_PASSWORD=<password>
+  ```
+
+  `complete-chore.yaml` needs a chore due today (`-e CHORE="..."`, default "Air the rooms",
+  which is generated for school days).
 
 ## Project layout
 
 ```
-app/                 Expo Router routes (root app/, not src/app/)
-  (auth)/            sign-in, sign-up, forgot-password
-  (tabs)/            today, home, shop, money
-  settings/          account and recovery email (more screens in later milestones)
-src/components/      design-system components (AppText, Button, TextField, PixelTabBar, ...)
-src/features/auth/   auth API, session store, credential rules
-src/lib/             Supabase client, SecureStore session adapter, layout hook, React Query
-src/theme/           colour/spacing tokens, type scale, WCAG contrast helpers (unit-tested)
-supabase/            config, migrations, edge functions, email templates, integration tests
-assets/              brand art, sprite reference sheets, illustrations, Silkscreen font + OFL
-docs/                mockups, media manifest, decision records
-scripts/             derive_assets.py (re-creates assets/brand/derived and the empty-state crops)
+app/                  Expo Router routes (root app/, never src/app/)
+  (auth)/             sign-in, sign-up, forgot-password
+  (tabs)/             today, home, shop, money
+  item/ list/ receipt/ room/   detail screens
+  settings/           account, reminders & alerts, schedule, places, appearance, data & sync
+src/components/       design-system components
+src/db/               SQLite schema (Drizzle), local mutations, outbox and sync
+src/features/         alerts, auth, chores, household, inventory, money, notifications,
+                      receipts, shopping
+src/sprites/          procedural product sprites
+src/widgets/          widget snapshot, Android widgets, iOS widgets
+src/theme/            tokens, type scale, contrast helpers
+supabase/             config, migrations, edge functions, email templates, integration tests
+.maestro/             end-to-end flows
+docs/                 decision records, mockups, media manifest
 ```
 
 ## Identity
-
-These must stay identical everywhere (app.json now; the widget target and entitlements in
-milestone 10):
 
 | What            | Value                               |
 | --------------- | ----------------------------------- |
@@ -79,92 +206,106 @@ milestone 10):
 | App Group       | `group.xyz.snapstudios.pockethome`  |
 | URL scheme      | `pockethome`                        |
 
-Before the first EAS build, run this once in the `pockethome` folder and check that the EAS
-dashboard shows the same bundle id and package:
-
-```powershell
-npx eas-cli@latest init
-```
-
-EAS has **not** been initialised yet (no `extra.eas.projectId` in app.json).
-
 ## How sign-in works
 
-Pocket Home signs in with a **username and password**. Supabase Auth needs an email address,
-so every account gets a synthetic address `username@pockethome.invalid` (`.invalid` is reserved
-and can never receive mail). The username is never typed as an email.
+Pocket Home signs in with a **username and password**. Supabase Auth needs an email address, so
+every account gets a synthetic address `username@pockethome.invalid` (`.invalid` is reserved and
+can never receive mail). See [ADR 0001](docs/decisions/0001-username-auth.md).
 
-- **Sign-in runs on the server.** The `auth-sign-in` edge function looks up the account's address
-  with `resolve_login_email` (callable only by the service role, not by the app's key), signs in
-  and returns only the session. The address never reaches the phone. A wrong password and an
-  unknown username get the same message, status and padded (~1 s) response time.
-- **Rate limits** (hashed keys, fixed windows, in Postgres): sign-in 20/15 min per IP,
-  10/15 min and 40/day per username; sign-up 5/hour per IP; reset requests 5/hour per IP and
-  3/hour per username; reset attempts 10/15 min per IP and 5/15 min per username. The client IP
-  is the last `X-Forwarded-For` hop: on the local stack a client-supplied header was ignored
-  (tested). How the hosted gateway fills the header has not been checked; if it adds internal
-  hops, the per-IP limit becomes coarser, and the per-username limits still apply.
-- **Sign-up** goes through `auth-sign-up` (public sign-up in Supabase Auth is switched off). It
-  checks the username rules (3–24 characters, a–z, 0–9, `.` and `_`, no leading, trailing or
-  double dots, not reserved). A database check constraint and the client enforce the same rules,
-  and the reserved list is shared from one JSON file (a unit test keeps the SQL copy in sync).
-- **Recovery email (optional).** It is added after sign-up and only saved once confirmed with a
-  6-digit code (Supabase "change email" flow). Without one, **a forgotten password cannot be
-  reset**. The app says so at sign-up, on Today and in Settings.
-- **Password reset** uses a 6-digit code too (`auth-password-reset`): request by username (always
-  the same "if this account has a recovery email…" answer), then code + new password.
-- **Sessions** are stored in `expo-secure-store` (chunked, `AFTER_FIRST_UNLOCK`). On web
-  (preview only) they go to `localStorage`. Passwords, tokens and the synthetic address are never
-  logged; the functions log only `ok` / `rejected` / `unavailable`.
+- **Sign-in runs on the server.** `auth-sign-in` looks up the account's address with
+  `resolve_login_email` (service role only), signs in and returns only the session. The address
+  never reaches the phone. A wrong password and an unknown username get the same message,
+  status and padded (~1 s) response time.
+- **Rate limits** (hashed keys, fixed windows, in Postgres): sign-in 20/15 min per IP, 10/15 min
+  and 40/day per username; sign-up 5/hour per IP; reset requests 5/hour per IP and 3/hour per
+  username; reset attempts 10/15 min per IP and 5/15 min per username.
+- **Sign-up** goes through `auth-sign-up` (public sign-up in Supabase Auth is off) and checks the
+  username rules (3-24 characters, a-z, 0-9, `.` and `_`).
+- **Recovery email (optional)**, confirmed with a 6-digit code. Without one, a forgotten password
+  cannot be reset; the app says so at sign-up, on Today and in Settings, and Settings > Data &
+  sync can export everything on the device as JSON.
+- **Sessions** are stored in `expo-secure-store`. Passwords, tokens and the synthetic address are
+  never logged.
 
-### Hosted project setup (not done yet)
+## Notifications
 
-The local stack reads everything from `supabase/config.jsonc`. On a hosted project you must
-mirror it in the dashboard: disable public sign-ups, set minimum password length 10, turn off
-"secure email change" (double confirm), and paste the two templates from `supabase/templates/`
-(they show `{{ .Token }}` codes instead of links). Supabase's default SMTP only delivers to
-project team members at about 2 emails/hour, so a real recovery email needs custom SMTP.
+- **Local delivery** (default): the device schedules chore, waste and digest reminders itself and
+  reschedules them after every change. Stock alerts are shown when they are raised, and held
+  until quiet hours end.
+- **Exact times on Android**: Android 14+ denies "Alarms & reminders" by default, so reminders
+  can arrive up to about an hour late. The app asks for it after notification permission and
+  shows a notice in Settings > Reminders & alerts until it is allowed.
+- **Server push** (opt-in): the device stops scheduling and `send-reminders` sends the same
+  reminders through the Expo Push API, each once (`sent_notifications`). Needs the Vault secrets,
+  `CRON_SECRET` and push credentials described above.
 
-## Known limitations (milestone 1)
+## Widgets
 
-- **Native builds not run yet.** Everything above was exercised in the web preview (phone
-  375×812, tablet 768×1024 and 1180×820) and against the local Supabase stack. iOS and Android
-  builds, VoiceOver/TalkBack and the native splash screen have not been run.
-- **No data export yet.** The spec asks for in-app export for accounts without a recovery
-  email; it arrives with the inventory data (milestone 4 onwards).
-- **Hosted email behaviour not verified.** Local GoTrue accepts `@pockethome.invalid`; I have not
-  confirmed that a hosted project's email validation does too.
-- **Splash screen.** SDK 58 configures the splash through the `expo-splash-screen` plugin, and
-  Android 12+ only allows a centred icon, so the native splash shows the house mark
-  (`assets/brand/derived/splash-mark.png`) on navy. The full `splash.png` artwork appears on the
-  tablet sign-in screen instead, the wordmark banner on phones.
-- **Adaptive icon.** The supplied foreground filled the whole canvas and would be cropped by
-  launcher masks; `scripts/derive_assets.py` makes a safe-zone version that app.json uses.
-- **Empty-state illustrations** are cropped from `assets/illustrations/empty-states.png` and named
-  by what they show (idle, empty-list, empty-inventory, nothing-due, no-results), because the
-  sheet's order differs from the manifest's list.
+Widgets show a read-only snapshot written by the app (next task, airing window, stock alerts,
+rooms). Android widgets also refresh every 30 minutes; tapping opens the matching screen.
+
+| Platform | Widget            | Sizes                                              |
+| -------- | ----------------- | -------------------------------------------------- |
+| Android  | Today             | resizable, at least 250 x 110 dp                   |
+| Android  | Rooms             | resizable, at least 250 x 180 dp                   |
+| Android  | Stock             | resizable, at least 110 x 110 dp                   |
+| Android  | Overview (tablet) | resizable, at least 400 x 180 dp                   |
+| iOS      | Today             | small, medium, large, extra large, and Lock Screen |
+| iOS      | Rooms             | medium, large, extra large                         |
+
+## Verified so far
+
+Run on 2026-12-16 on a Pixel 9 Pro emulator (API 37 system image) with a
+development build against the local Supabase stack:
+
+- Sign-up, sign-in (keyboard Next/Go), sign-out (clears reminders, widget shows "Sign in").
+- Adding items, room and item screens, stock actions, the search "reveal" animation and its
+  reduced-motion variant.
+- Shopping trip with budget, receipt from typed lines, matching, confirm once, stock added once.
+- Offline: airplane mode, record Opened and Used, reconnect, exactly one server event each.
+- Chores: create, edit times, tick off; Today with timetable-derived airing and weekend prep.
+- Notification permission flow, exact-alarm permission, reminders scheduled as exact alarms,
+  stock alert held until quiet hours end.
+- Android widgets Today and Rooms render, update after sign-in/out, and open the right screen.
+- Tablet layouts at 853x1428 dp (portrait) and 1904x853 dp (landscape): navigation rail and
+  multi-column layouts.
+- Accessibility audit of every screen through the Android accessibility tree: all controls
+  labelled, all touch targets at least 48 dp, switches announced as one element.
+- `npm run check` (typecheck, lint, Prettier, 133 unit and component tests) and 32 integration
+  tests pass.
+
+## Known limitations
+
+- **iOS has not been built or run.** Development happened on Windows. The iOS code (including the
+  `expo-widgets` Today and Rooms widgets) typechecks and compiles for the bundler, but iOS
+  layout, VoiceOver, notifications and widgets are unverified until the first EAS iOS build.
+- **TalkBack was audited through the accessibility tree, not by listening.** Labels, roles,
+  states and target sizes were checked on every screen; a spoken walk-through on a device is
+  still worth doing.
+- **No OCR.** Receipt photos are kept with the receipt; the lines are typed, pasted or added one
+  by one and then matched. Barcode scanning reads the code with the camera; there is no online
+  product database.
+- **Notification action buttons** (Done, Snooze from the notification) are implemented through a
+  background task but were not exercised on the emulator. On iOS, iOS decides whether the app is
+  woken for them when it was closed.
+- **Maestro flows were written, not run**: Maestro is not installed on the development machine.
+- **The Stock widget and the tablet Overview widget** were not placed on the emulator after the
+  last native change (the Stock widget's configuration screen was removed from `app.json` and
+  needs a rebuild to disappear from installed builds).
+- **Debug builds only**: adding a widget while a debug build runs can crash the React Native
+  inspector connection, and Android may show a "nearby devices" prompt for the dev client.
+  Neither occurs in preview or production builds.
+- **Sync conflicts** resolve as last write wins per row (stock events add up); there is no merge
+  screen.
+- **Hosted behaviour not yet verified**: that a hosted project accepts `@pockethome.invalid`
+  addresses, and how its gateway fills `X-Forwarded-For` for the per-IP rate limits.
 - **Sprite atlases are reference sheets.** `assets/sprites/*.png` show the intended style; the
-  procedural generator (milestone 3) draws product sprites itself.
+  procedural generator draws the product sprites the app uses.
 - **The widget board is a visual proposal** (`docs/mockups/03-widgets-notifications.png`), not a
-  promise of what each platform allows. Widgets need a development build (milestone 10).
-- **Web preview** exists for development only: it uses `localStorage` for the session and the
-  browser's `confirm()` for sign-out. iOS and Android are the targets.
+  promise of what each platform allows; the widgets above are what is built.
+- **Web** runs for development only (session in `localStorage`); iOS and Android are the targets.
 
 ## Fonts and licences
 
 Headings use **Silkscreen** (© 2001 The Silkscreen Project Authors), under the SIL Open Font
-License 1.1, bundled at `assets/fonts/OFL.txt`. Body text uses the platform font for legibility.
-
-## Milestones
-
-1. Scaffold, theme, navigation, Supabase client, auth ← **done**
-2. Migrations, RLS, seed data (full data model)
-3. Procedural sprite generator
-4. Inventory and offline queue
-5. Shopping
-6. Receipts (your own photos or manual entry only; no retailer scraping or unofficial APIs)
-7. Chores, schedule, local notifications
-8. Stock alerts and digest
-9. Money
-10. Widgets
-11. Accessibility pass, tests, EAS, README
+License 1.1, bundled at `assets/fonts/OFL.txt`. Body text uses the platform font.

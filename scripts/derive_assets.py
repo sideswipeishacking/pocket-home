@@ -5,7 +5,7 @@ file in assets/brand or assets/illustrations. Run from the project root:
 
     python scripts/derive_assets.py
 
-Outputs go to assets/brand/derived and assets/illustrations/empty-states.
+Outputs go to assets/brand/derived, assets/illustrations/empty-states and assets/rooms.
 """
 
 from __future__ import annotations
@@ -19,6 +19,14 @@ BRAND = ROOT / "assets" / "brand"
 DERIVED = BRAND / "derived"
 ILLUSTRATIONS = ROOT / "assets" / "illustrations"
 EMPTY_DIR = ILLUSTRATIONS / "empty-states"
+ROOMS_DIR = ROOT / "assets" / "rooms"
+
+# The 4x3 room-tile atlas, row by row. Names match locations.kind in the database.
+ROOM_TILE_NAMES = [
+    "kitchen", "pantry", "fridge", "freezer",
+    "bathroom", "toilet", "utility", "cleaning",
+    "hallway", "living", "bedroom", "storage",
+]
 
 # The five mascots in empty-states.png, left to right, named by what they show.
 # The manifest lists them in a different order; this follows the artwork:
@@ -119,6 +127,52 @@ def empty_states() -> None:
         print(f"empty state {name}: {piece.width}x{piece.height} from x={left}..{right}")
 
 
+def room_tiles() -> None:
+    """Cut each room out of its dark card: flood the card colour from the card's corners."""
+    from PIL import ImageDraw
+
+    sheet = Image.open(ROOT / "assets" / "sprites" / "room-tile-atlas.png").convert("RGBA")
+    ROOMS_DIR.mkdir(parents=True, exist_ok=True)
+    cell_w, top, row_h = sheet.width // 4, 40, (sheet.height - 70) // 3
+    for index, name in enumerate(ROOM_TILE_NAMES):
+        col, row = index % 4, index // 4
+        box = (col * cell_w + 4, top + row * row_h, (col + 1) * cell_w - 4, top + (row + 1) * row_h)
+        cell = sheet.crop(box)
+        rgb = cell.convert("RGB")
+        marker = (255, 0, 255)
+        for corner in ((0, 0), (cell.width - 1, 0), (0, cell.height - 1), (cell.width - 1, cell.height - 1),
+                       (cell.width // 2, 0), (cell.width // 2, cell.height - 1)):
+            ImageDraw.floodfill(rgb, corner, marker, thresh=40)
+        pixels_rgb = rgb.load()
+        alpha = Image.new("L", cell.size, 0)
+        pixels_a = alpha.load()
+        # Keep only the largest connected piece: the room. Card noise left by the flood is dropped.
+        seen = [[False] * cell.width for _ in range(cell.height)]
+        best: list[tuple[int, int]] = []
+        for sy in range(cell.height):
+            for sx in range(cell.width):
+                if seen[sy][sx] or pixels_rgb[sx, sy] == marker:
+                    continue
+                stack, piece = [(sx, sy)], []
+                seen[sy][sx] = True
+                while stack:
+                    x, y = stack.pop()
+                    piece.append((x, y))
+                    for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                        if 0 <= nx < cell.width and 0 <= ny < cell.height and not seen[ny][nx] \
+                                and pixels_rgb[nx, ny] != marker:
+                            seen[ny][nx] = True
+                            stack.append((nx, ny))
+                if len(piece) > len(best):
+                    best = piece
+        for x, y in best:
+            pixels_a[x, y] = 255
+        cell.putalpha(alpha)
+        tile = pad_to_square(trim(cell), 256, 248)
+        tile.save(ROOMS_DIR / f"{name}.png", optimize=True)
+        print(f"room {name}: from {box}")
+
+
 def main() -> None:
     DERIVED.mkdir(parents=True, exist_ok=True)
     adaptive_icon()
@@ -126,6 +180,7 @@ def main() -> None:
     splash_mark()
     favicon()
     empty_states()
+    room_tiles()
     for path in sorted(DERIVED.glob("*.png")) + sorted(EMPTY_DIR.glob("*.png")):
         with Image.open(path) as image:
             print(f"{path.relative_to(ROOT)} {image.width}x{image.height} {image.mode}")

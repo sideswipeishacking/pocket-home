@@ -6,7 +6,8 @@ import { useAuthStore } from '@/features/auth/session-store';
 import { useLayout } from '@/lib/useLayout';
 import { colors } from '@/theme';
 
-export const unstable_settings = { initialRouteName: 'today' };
+// Today is the anchor: deep links into a tab still have Today underneath, and Back returns to it.
+export const unstable_settings = { anchor: 'today' };
 
 export default function TabsLayout() {
   const { isTabletLayout } = useLayout();
@@ -20,6 +21,7 @@ export default function TabsLayout() {
 
   return (
     <Tabs
+      backBehavior="initialRoute"
       tabBar={(props) => (
         <PixelTabBar {...props} orientation={isTabletLayout ? 'rail' : 'bottom'} />
       )}

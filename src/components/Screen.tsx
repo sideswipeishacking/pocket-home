@@ -1,7 +1,8 @@
 import type { ReactNode } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView, type Edge } from 'react-native-safe-area-context';
 
+import { useKeyboardInset } from '@/lib/useKeyboardInset';
 import { colors, maxContentWidth, space } from '@/theme';
 
 type Props = {
@@ -24,6 +25,7 @@ export function Screen({
   edges,
   testID,
 }: Props) {
+  const { ref: keyboardRef, inset: keyboardInset } = useKeyboardInset();
   const content = (
     <View style={[styles.content, narrow ? styles.narrow : null, center ? styles.center : null]}>
       {children}
@@ -31,9 +33,7 @@ export function Screen({
   );
   return (
     <SafeAreaView style={styles.safe} edges={edges ?? ['top', 'left', 'right']} testID={testID}>
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <View ref={keyboardRef} style={[styles.flex, { paddingBottom: keyboardInset }]}>
         {scroll ? (
           <ScrollView
             contentContainerStyle={styles.scrollContent}
@@ -44,7 +44,7 @@ export function Screen({
         ) : (
           content
         )}
-      </KeyboardAvoidingView>
+      </View>
     </SafeAreaView>
   );
 }

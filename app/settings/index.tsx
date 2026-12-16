@@ -2,12 +2,70 @@ import { router } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { AppText, Button, Card, InlineMessage, PixelIcon, Screen } from '@/components';
+import { AppText, Button, Card, InlineMessage, ListRow, PixelIcon, Screen } from '@/components';
+import type { PixelIconName } from '@/components/pixelIcons';
 import { signOut } from '@/features/auth/api';
 import { isSyntheticEmail, maskEmail } from '@/features/auth/credentials';
 import { useSession, useUsername } from '@/features/auth/session-store';
 import { confirmAction } from '@/lib/confirm';
 import { colors, space } from '@/theme';
+
+const pages: {
+  href:
+    | '/settings/schedule'
+    | '/settings/alerts'
+    | '/settings/locations'
+    | '/settings/appearance'
+    | '/settings/data'
+    | '/tasks';
+  title: string;
+  subtitle: string;
+  icon: PixelIconName;
+  colour: string;
+}[] = [
+  {
+    href: '/settings/alerts',
+    title: 'Reminders & alerts',
+    subtitle: 'Notifications, quiet hours, stock alert rules',
+    icon: 'bell',
+    colour: colors.accent.peach,
+  },
+  {
+    href: '/settings/schedule',
+    title: 'Schedule',
+    subtitle: 'Wake times, school timetable, holidays, bins',
+    icon: 'calendar',
+    colour: colors.accent.lilac,
+  },
+  {
+    href: '/tasks',
+    title: 'Tasks',
+    subtitle: 'Edit chores and their times',
+    icon: 'list',
+    colour: colors.accent.mint,
+  },
+  {
+    href: '/settings/locations',
+    title: 'Places',
+    subtitle: 'Rooms, cupboards and shelves',
+    icon: 'map',
+    colour: colors.accent.cyan,
+  },
+  {
+    href: '/settings/appearance',
+    title: 'Appearance',
+    subtitle: 'Reduced motion, XP',
+    icon: 'star',
+    colour: colors.accent.mint,
+  },
+  {
+    href: '/settings/data',
+    title: 'Data & sync',
+    subtitle: 'Sync status, export your data',
+    icon: 'download',
+    colour: colors.accent.cyan,
+  },
+];
 
 export default function Settings() {
   const session = useSession();
@@ -41,6 +99,19 @@ export default function Settings() {
             <AppText variant="heading">{username ?? 'Unknown user'}</AppText>
           </View>
         </View>
+      </Card>
+
+      <Card>
+        {pages.map((p) => (
+          <ListRow
+            key={p.href}
+            title={p.title}
+            subtitle={p.subtitle}
+            leading={<PixelIcon name={p.icon} size={22} color={p.colour} />}
+            onPress={() => router.push(p.href)}
+            testID={`settings-${p.title}`}
+          />
+        ))}
       </Card>
 
       <Card>

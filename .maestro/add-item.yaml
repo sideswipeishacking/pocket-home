@@ -1,0 +1,44 @@
+# Add a product by typing its name, count three unopened packs and save.
+# ITEM_NAME defaults to "Maestro rice"; offline-stock.yaml passes its own.
+appId: xyz.snapstudios.pockethome
+tags:
+  - inventory
+---
+- runFlow: subflows/ensure-signed-in.yaml
+- tapOn:
+    id: 'tab-home'
+- tapOn:
+    id: 'home-add-item'
+- extendedWaitUntil:
+    visible:
+      id: 'add-item-screen'
+    timeout: 10000
+- tapOn: 'Type it'
+- tapOn:
+    id: 'product-name'
+- inputText: ${ITEM_NAME || "Maestro rice"}
+- hideKeyboard
+- scrollUntilVisible:
+    element:
+      id: 'add-unopened-plus'
+- tapOn:
+    id: 'add-unopened-plus'
+- tapOn:
+    id: 'add-unopened-plus'
+- tapOn:
+    id: 'add-unopened-plus'
+- scrollUntilVisible:
+    element:
+      id: 'add-save'
+- tapOn:
+    id: 'add-save'
+- extendedWaitUntil:
+    visible:
+      id: 'item-name'
+    timeout: 10000
+- assertVisible:
+    id: 'item-name'
+    text: ${ITEM_NAME || "Maestro rice"}
+- assertVisible:
+    id: 'item-quantity'
+    text: '3 unopened'

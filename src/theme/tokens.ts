@@ -1,3 +1,5 @@
+import { Platform } from 'react-native';
+
 /**
  * Design tokens: the single source of truth for colour, spacing and shape.
  * Values come from the media manifest (docs/media-manifest.docx, section 2).
@@ -71,8 +73,8 @@ export const radius = {
   sheet: 16,
 } as const;
 
-/** Minimum touch target, in points (iOS) / density-independent pixels (Android). */
-export const touchTarget = 44;
+/** Minimum touch target: 44 pt on iOS (Apple HIG), 48 dp on Android (Material, TalkBack). */
+export const touchTarget = Platform.OS === 'android' ? 48 : 44;
 
 /** Width at which layouts switch from phone to tablet arrangements. */
 export const breakpoints = {

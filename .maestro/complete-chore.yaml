@@ -1,0 +1,29 @@
+# Tick off a chore due today on the Tasks screen, then reopen it so the flow leaves no trace.
+# CHORE must be a chore due today: "Air the rooms" is generated for school days (Mon-Fri).
+# On other days pass the title of a chore due today: -e CHORE="Rubbish and small bins".
+appId: xyz.snapstudios.pockethome
+tags:
+  - chores
+---
+- runFlow: subflows/ensure-signed-in.yaml
+- openLink: pockethome://tasks
+- extendedWaitUntil:
+    visible:
+      id: 'tasks-screen'
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: 'occ-check-${CHORE || "Air the rooms"}'
+- assertVisible:
+    id: 'occ-check-${CHORE || "Air the rooms"}'
+    checked: false
+- tapOn:
+    id: 'occ-check-${CHORE || "Air the rooms"}'
+- assertVisible:
+    id: 'occ-check-${CHORE || "Air the rooms"}'
+    checked: true
+- tapOn:
+    id: 'occ-check-${CHORE || "Air the rooms"}'
+- assertVisible:
+    id: 'occ-check-${CHORE || "Air the rooms"}'
+    checked: false

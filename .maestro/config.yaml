@@ -1,0 +1,12 @@
+# Maestro workspace. Run against a build with bundled JavaScript (preview or production profile),
+# not a development client. See README "End-to-end flows".
+flows:
+  - '*'
+executionOrder:
+  continueOnFailure: false
+  flowsOrder:
+    - sign-in
+    - add-item
+    - complete-chore
+    - confirm-receipt
+    - offline-stock

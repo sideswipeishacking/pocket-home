@@ -55,6 +55,5 @@ supabase/.branches/
 # test output
 coverage/
 
-# Claude Code: keep the shared launch config, ignore personal settings
-.claude/*
-!.claude/launch.json
+# Local editor and agent settings
+.claude/

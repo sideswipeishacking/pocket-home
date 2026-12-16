@@ -1,0 +1,50 @@
+# Enter a receipt by hand, create a product for its line, confirm it and check stock was added once.
+appId: xyz.snapstudios.pockethome
+tags:
+  - receipts
+---
+- runFlow: subflows/ensure-signed-in.yaml
+- tapOn:
+    id: 'tab-shop'
+- tapOn:
+    id: 'shop-new-receipt'
+- extendedWaitUntil:
+    visible:
+      id: 'receipt-review'
+    timeout: 10000
+- scrollUntilVisible:
+    element:
+      id: 'receipt-manual-name'
+- tapOn:
+    id: 'receipt-manual-name'
+- inputText: ${LINE_NAME || "Maestro soap"}
+- tapOn:
+    id: 'receipt-manual-price'
+- inputText: '1,99'
+- hideKeyboard
+- tapOn:
+    id: 'receipt-manual-add'
+- scrollUntilVisible:
+    element:
+      id: 'receipt-line-${LINE_NAME || "Maestro soap"}'
+- tapOn:
+    id: 'receipt-line-${LINE_NAME || "Maestro soap"}'
+- extendedWaitUntil:
+    visible:
+      id: 'line-sheet'
+    timeout: 10000
+# The new-product name is prefilled from the receipt line.
+- scrollUntilVisible:
+    element: 'Create and use'
+- tapOn: 'Create and use'
+- scrollUntilVisible:
+    element:
+      id: 'receipt-confirm'
+- tapOn:
+    id: 'receipt-confirm'
+# Android alert: the positive button is android:id/button1 ("Confirm").
+- tapOn:
+    id: 'android:id/button1'
+- extendedWaitUntil:
+    visible: 'Added 1 purchase to stock.*'
+    timeout: 10000

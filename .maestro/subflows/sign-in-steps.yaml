@@ -1,0 +1,15 @@
+# Signs in on the sign-in screen. Needs PH_USERNAME and PH_PASSWORD (maestro test -e ...).
+appId: xyz.snapstudios.pockethome
+---
+- tapOn:
+    id: 'sign-in-username'
+- inputText: ${PH_USERNAME}
+# "Next" on the username field moves focus to the password field.
+- pressKey: enter
+- inputText: ${PH_PASSWORD}
+# "Go" on the password field submits the form.
+- pressKey: enter
+- extendedWaitUntil:
+    visible:
+      id: 'today-screen'
+    timeout: 30000

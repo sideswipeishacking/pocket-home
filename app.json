@@ -12,7 +12,8 @@
       "supportsTablet": true,
       "bundleIdentifier": "xyz.snapstudios.pockethome",
       "infoPlist": {
-        "ITSAppUsesNonExemptEncryption": false
+        "ITSAppUsesNonExemptEncryption": false,
+        "NSPhotoLibraryUsageDescription": "Pocket Home lets you pick a photo of your own receipt or a product label."
       }
     },
     "android": {
@@ -20,7 +21,16 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/brand/derived/adaptive-icon-foreground-safe.png",
         "backgroundColor": "#0E1430"
-      }
+      },
+      "permissions": [
+        "android.permission.CAMERA",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.SCHEDULE_EXACT_ALARM",
+        "android.permission.CAMERA",
+        "android.permission.POST_NOTIFICATIONS",
+        "android.permission.SCHEDULE_EXACT_ALARM"
+      ],
+      "blockedPermissions": ["android.permission.RECORD_AUDIO", "android.permission.RECORD_AUDIO"]
     },
     "web": {
       "output": "single",
@@ -53,11 +63,129 @@
           "recordAudioAndroid": false
         }
       ],
-      "expo-localization"
+      "expo-localization",
+      "expo-sqlite",
+      "expo-sharing",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Pocket Home lets you pick a photo of your own receipt or a product label.",
+          "cameraPermission": "Pocket Home uses the camera to scan product barcodes and photograph your own receipts.",
+          "microphonePermission": false
+        }
+      ],
+      [
+        "react-native-android-widget",
+        {
+          "fonts": ["./assets/fonts/Silkscreen-Regular.ttf"],
+          "widgets": [
+            {
+              "name": "PocketStatus",
+              "label": "Pocket Home: stock",
+              "description": "What is low or out, from your last recorded counts.",
+              "minWidth": "110dp",
+              "minHeight": "110dp",
+              "targetCellWidth": 2,
+              "targetCellHeight": 2,
+              "maxResizeWidth": "320dp",
+              "maxResizeHeight": "320dp",
+              "resizeMode": "horizontal|vertical",
+              "updatePeriodMillis": 1800000
+            },
+            {
+              "name": "PocketToday",
+              "label": "Pocket Home: today",
+              "description": "Your next task, airing and stock alerts.",
+              "minWidth": "250dp",
+              "minHeight": "110dp",
+              "targetCellWidth": 4,
+              "targetCellHeight": 2,
+              "maxResizeWidth": "640dp",
+              "maxResizeHeight": "320dp",
+              "resizeMode": "horizontal|vertical",
+              "updatePeriodMillis": 1800000
+            },
+            {
+              "name": "PocketRooms",
+              "label": "Pocket Home: rooms",
+              "description": "Item counts and low stock per room.",
+              "minWidth": "250dp",
+              "minHeight": "180dp",
+              "targetCellWidth": 4,
+              "targetCellHeight": 3,
+              "maxResizeWidth": "640dp",
+              "maxResizeHeight": "640dp",
+              "resizeMode": "horizontal|vertical",
+              "updatePeriodMillis": 1800000
+            },
+            {
+              "name": "PocketWide",
+              "label": "Pocket Home: overview (tablet)",
+              "description": "Today and rooms side by side, for wide screens.",
+              "minWidth": "400dp",
+              "minHeight": "180dp",
+              "targetCellWidth": 6,
+              "targetCellHeight": 3,
+              "maxResizeWidth": "900dp",
+              "maxResizeHeight": "640dp",
+              "resizeMode": "horizontal|vertical",
+              "updatePeriodMillis": 1800000
+            }
+          ]
+        }
+      ],
+      [
+        "expo-widgets",
+        {
+          "bundleIdentifier": "xyz.snapstudios.pockethome.widget",
+          "groupIdentifier": "group.xyz.snapstudios.pockethome",
+          "enableAndroid": false,
+          "widgets": [
+            {
+              "name": "PocketToday",
+              "displayName": "Today",
+              "description": "Your next task, airing and stock alerts.",
+              "ios": {
+                "supportedFamilies": [
+                  "systemSmall",
+                  "systemMedium",
+                  "systemLarge",
+                  "systemExtraLarge",
+                  "accessoryCircular",
+                  "accessoryRectangular",
+                  "accessoryInline"
+                ]
+              },
+              "android": null
+            },
+            {
+              "name": "PocketRooms",
+              "displayName": "Rooms",
+              "description": "Item counts and low stock per room.",
+              "ios": {
+                "supportedFamilies": ["systemMedium", "systemLarge", "systemExtraLarge"]
+              },
+              "android": null
+            }
+          ]
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
+    },
+    "owner": "snap-studios-llc",
+    "extra": {
+      "eas": {
+        "projectId": "bc91b9ea-27d2-4c95-bf7a-24e93944d9a9"
+      }
+    },
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/bc91b9ea-27d2-4c95-bf7a-24e93944d9a9"
     }
   }
 }
