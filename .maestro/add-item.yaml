@@ -1,12 +1,18 @@
-# Add a product by typing its name, count three unopened packs and save.
-# ITEM_NAME defaults to "Maestro rice"; offline-stock.yaml passes its own.
+# Add a product by typing its name, count three unopened packs (1 + two taps) and save.
+# The name is ITEM_NAME (default "Maestro rice") plus a number, so repeated runs make new products.
 appId: xyz.snapstudios.pockethome
 tags:
   - inventory
 ---
 - runFlow: subflows/ensure-signed-in.yaml
+- evalScript: ${output.itemName = (ITEM_NAME || 'Maestro rice') + ' ' + String(Date.now()).slice(-5)}
 - tapOn:
     id: 'tab-home'
+# On a phone the button sits below the house and the room cards.
+- scrollUntilVisible:
+    element:
+      id: 'home-add-item'
+    timeout: 20000
 - tapOn:
     id: 'home-add-item'
 - extendedWaitUntil:
@@ -16,13 +22,12 @@ tags:
 - tapOn: 'Type it'
 - tapOn:
     id: 'product-name'
-- inputText: ${ITEM_NAME || "Maestro rice"}
+- inputText: ${output.itemName}
 - hideKeyboard
 - scrollUntilVisible:
     element:
       id: 'add-unopened-plus'
-- tapOn:
-    id: 'add-unopened-plus'
+# The form starts at 1 unopened; two taps make 3.
 - tapOn:
     id: 'add-unopened-plus'
 - tapOn:
@@ -38,7 +43,7 @@ tags:
     timeout: 10000
 - assertVisible:
     id: 'item-name'
-    text: ${ITEM_NAME || "Maestro rice"}
+    text: ${output.itemName}
 - assertVisible:
     id: 'item-quantity'
     text: '3 unopened'

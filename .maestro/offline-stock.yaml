@@ -17,10 +17,14 @@ tags:
     text: '2 unopened.*'
 - tapOn:
     id: 'item-used'
+# The item screen covers the tab bar.
+- back
 - tapOn:
     id: 'tab-home'
-- extendedWaitUntil:
-    visible: 'Offline.*to sync'
+# The sync status sits at the top of Home, which may still be scrolled down.
+- scrollUntilVisible:
+    element: 'Offline.*to sync'
+    direction: UP
     timeout: 15000
 - setAirplaneMode: disabled
 - extendedWaitUntil:

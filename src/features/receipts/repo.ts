@@ -160,6 +160,11 @@ export function addManualLine(
     .all()
     .map((p) => ({ id: p.id, name: p.name, brand: p.brand }));
   const match = bestMatch(name, candidates, learnedMatches());
+  // The total follows the typed lines until the user sets a different one (a coupon, a rounding):
+  // without it the receipt cannot be confirmed, and one typed line should be enough.
+  const linesSum = lines.reduce((sum, l) => sum + (l.line_total_cents ?? 0), 0);
+  const currentTotal = queryReceipt(receiptId)?.total_cents ?? null;
+  const totalFollowsLines = currentTotal === null || currentTotal === linesSum;
   commit([
     {
       entity: 'receipt_lines',
@@ -179,7 +184,15 @@ export function addManualLine(
         location_id: null,
       },
     },
-    { entity: 'receipts', op: 'patch', key: { id: receiptId }, values: { parse_state: 'manual' } },
+    {
+      entity: 'receipts',
+      op: 'patch',
+      key: { id: receiptId },
+      values: {
+        parse_state: 'manual',
+        ...(totalFollowsLines ? { total_cents: linesSum + totalCents } : {}),
+      },
+    },
   ]);
 }
 

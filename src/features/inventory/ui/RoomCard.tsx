@@ -38,17 +38,20 @@ export function RoomCard({
         { backgroundColor: fill, borderBottomColor: shade(fill, -0.35) },
         pressed ? styles.pressed : null,
       ]}>
-      <RoomTile kind={summary.room.kind} size={52} />
+      <RoomTile kind={summary.room.kind} size={44} />
+      {/* Two cards share a phone's width: the name gets the room, and may wrap rather than cut. */}
       <View style={styles.text}>
-        <AppText variant="heading" tone="onAccent" numberOfLines={1}>
+        <AppText variant="heading" tone="onAccent" numberOfLines={2}>
           {summary.room.room}
         </AppText>
-        <AppText variant="caption" tone="onAccent" numberOfLines={2}>
-          {detail}
-        </AppText>
+        <View style={styles.detail}>
+          {short > 0 ? <PixelIcon name="warning" size={12} color={colors.text.onAccent} /> : null}
+          <AppText variant="caption" tone="onAccent" numberOfLines={2} style={styles.text}>
+            {detail}
+          </AppText>
+        </View>
       </View>
-      {short > 0 ? <PixelIcon name="warning" size={16} color={colors.text.onAccent} /> : null}
-      <PixelIcon name="chevron" size={16} color={colors.text.onAccent} />
+      <PixelIcon name="chevron" size={12} color={colors.text.onAccent} />
     </Pressable>
   );
 }
@@ -65,4 +68,5 @@ const styles = StyleSheet.create({
   },
   pressed: { borderBottomWidth: 1, marginTop: 3 },
   text: { flex: 1 },
+  detail: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
 });

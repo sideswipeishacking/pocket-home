@@ -4,6 +4,8 @@ tags:
   - receipts
 ---
 - runFlow: subflows/ensure-signed-in.yaml
+# A new line name each run, so the line starts unmatched and a product is created for it.
+- evalScript: ${output.lineName = (LINE_NAME || 'Maestro soap') + ' ' + String(Date.now()).slice(-5)}
 - tapOn:
     id: 'tab-shop'
 - tapOn:
@@ -17,7 +19,7 @@ tags:
       id: 'receipt-manual-name'
 - tapOn:
     id: 'receipt-manual-name'
-- inputText: ${LINE_NAME || "Maestro soap"}
+- inputText: ${output.lineName}
 - tapOn:
     id: 'receipt-manual-price'
 - inputText: '1,99'
@@ -26,9 +28,9 @@ tags:
     id: 'receipt-manual-add'
 - scrollUntilVisible:
     element:
-      id: 'receipt-line-${LINE_NAME || "Maestro soap"}'
+      id: 'receipt-line-${output.lineName}'
 - tapOn:
-    id: 'receipt-line-${LINE_NAME || "Maestro soap"}'
+    id: 'receipt-line-${output.lineName}'
 - extendedWaitUntil:
     visible:
       id: 'line-sheet'

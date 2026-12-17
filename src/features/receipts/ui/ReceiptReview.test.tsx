@@ -6,7 +6,13 @@ import { fireEvent, render, screen, userEvent, waitFor } from '@testing-library/
 
 import { getDb } from '@/db/client';
 import { receipts } from '@/db/schema';
-import { confirmReceipt, createReceipt } from '@/features/receipts/repo';
+import {
+  addManualLine,
+  confirmReceipt,
+  createReceipt,
+  queryReceipt,
+  updateReceipt,
+} from '@/features/receipts/repo';
 import { confirmAction } from '@/lib/confirm';
 import { formatCents } from '@/lib/money';
 import { addItem, addPlace, db } from '@/test/fixtures';
@@ -79,6 +85,28 @@ describe('ReceiptReview', () => {
     expect(confirmReceipt(receiptId)).toBe('already');
     expect(db.events().filter((e) => e.reason === 'purchase')).toHaveLength(2);
     expect(getDb().select().from(receipts).all()[0]?.parse_state).toBe('confirmed');
+  });
+
+  it('fills the total from lines added by hand, and keeps a total the user set', async () => {
+    addItem({ name: 'Seife', unopened: 0 });
+    const receiptId = createReceipt(null, null);
+    await render(<ReceiptReview receiptId={receiptId} />);
+    expect(screen.getByTestId('receipt-confirm')).toBeDisabled();
+
+    await fireEvent.changeText(screen.getByTestId('receipt-manual-name'), 'Seife');
+    await fireEvent.changeText(screen.getByTestId('receipt-manual-price'), '1,99');
+    await user.press(screen.getByTestId('receipt-manual-add'));
+
+    // One typed line is enough to confirm: the total follows the lines.
+    await waitFor(() => expect(screen.getByTestId('receipt-confirm')).toBeEnabled());
+    expect(queryReceipt(receiptId)?.total_cents).toBe(199);
+    addManualLine(receiptId, 'Zahnpasta', 1, 250);
+    expect(queryReceipt(receiptId)?.total_cents).toBe(449);
+
+    // A total the user typed (say, after a coupon) is theirs and is not overwritten.
+    updateReceipt(receiptId, { total_cents: 400 });
+    addManualLine(receiptId, 'Kerzen', 1, 300);
+    expect(queryReceipt(receiptId)?.total_cents).toBe(400);
   });
 
   it('does not confirm when the user cancels', async () => {

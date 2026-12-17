@@ -1,14 +1,17 @@
-# Signs in on the sign-in screen. Needs PH_USERNAME and PH_PASSWORD (maestro test -e ...).
+# Fills in the sign-in form with PH_USERNAME and PH_PASSWORD and waits for Today.
+# Each field is tapped before typing: typing straight after the keyboard's Next key can
+# reach the password field before it has focus, and the first characters arrive out of order.
 appId: xyz.snapstudios.pockethome
 ---
 - tapOn:
     id: 'sign-in-username'
 - inputText: ${PH_USERNAME}
-# "Next" on the username field moves focus to the password field.
-- pressKey: enter
+- tapOn:
+    id: 'sign-in-password'
 - inputText: ${PH_PASSWORD}
-# "Go" on the password field submits the form.
-- pressKey: enter
+- hideKeyboard
+- tapOn:
+    id: 'sign-in-submit'
 - extendedWaitUntil:
     visible:
       id: 'today-screen'

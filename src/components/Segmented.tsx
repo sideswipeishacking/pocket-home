@@ -33,10 +33,12 @@ export function Segmented<T extends string>({
         accessibilityState={{ selected }}
         accessibilityLabel={o.label}
         style={[styles.item, scrollable ? null : styles.grow, selected ? styles.selected : null]}>
+        {/* Equal-width segments on a phone can be narrow: wrap to a second line, never cut. */}
         <AppText
           variant={selected ? 'bodyStrong' : 'body'}
           tone={selected ? 'onAccent' : 'primary'}
-          numberOfLines={1}>
+          numberOfLines={scrollable ? 1 : 2}
+          style={styles.label}>
           {o.label}
         </AppText>
       </Pressable>
@@ -77,6 +79,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border.subtle,
   },
-  grow: { flex: 1 },
+  grow: { flex: 1, paddingHorizontal: space.sm, paddingVertical: space.xs },
+  label: { textAlign: 'center' },
   selected: { backgroundColor: colors.accent.mint, borderColor: colors.accent.mint },
 });
