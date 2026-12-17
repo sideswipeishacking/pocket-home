@@ -38,6 +38,7 @@
     },
     "plugins": [
       "expo-router",
+      "./plugins/with-gradle-workers",
       [
         "expo-splash-screen",
         {

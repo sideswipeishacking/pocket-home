@@ -11,7 +11,9 @@
       "android": {
         "buildType": "apk",
         "env": {
-          "ORG_GRADLE_PROJECT_reactNativeArchitectures": "arm64-v8a,x86_64"
+          "ORG_GRADLE_PROJECT_reactNativeArchitectures": "arm64-v8a,x86_64",
+          "ORG_GRADLE_PROJECT_rnllamaVariants": "rnllama,rnllama_v8_2_dotprod,rnllama_x86_64",
+          "POCKETHOME_GRADLE_MAX_WORKERS": "2"
         }
       },
       "channel": "development"
@@ -30,7 +32,9 @@
       "android": {
         "buildType": "apk",
         "env": {
-          "ORG_GRADLE_PROJECT_reactNativeArchitectures": "arm64-v8a"
+          "ORG_GRADLE_PROJECT_reactNativeArchitectures": "arm64-v8a",
+          "ORG_GRADLE_PROJECT_rnllamaVariants": "rnllama,rnllama_v8_2_dotprod",
+          "POCKETHOME_GRADLE_MAX_WORKERS": "2"
         }
       }
     },
@@ -40,7 +44,9 @@
       "autoIncrement": true,
       "android": {
         "env": {
-          "ORG_GRADLE_PROJECT_reactNativeArchitectures": "armeabi-v7a,arm64-v8a"
+          "ORG_GRADLE_PROJECT_reactNativeArchitectures": "armeabi-v7a,arm64-v8a",
+          "ORG_GRADLE_PROJECT_rnllamaVariants": "rnllama,rnllama_v8_2_dotprod",
+          "POCKETHOME_GRADLE_MAX_WORKERS": "2"
         }
       }
     }

@@ -209,6 +209,13 @@ npx eas-cli@latest update --channel preview --message "..."   # JS-only over-the
   swap. The Free plan cancels builds after 45 minutes, which is the other reason to build fewer
   CPU types.
 
+  `llama.rn` compiles its AI engine from source on Android, once per CPU feature level (seven
+  copies on arm64). `ORG_GRADLE_PROJECT_rnllamaVariants` in `eas.json` builds only the generic
+  copy and the dotprod one (most phones since 2018); other phones load the generic copy.
+  `POCKETHOME_GRADLE_MAX_WORKERS` (read by `plugins/with-gradle-workers.js`) lets only two Gradle
+  tasks run at once on the builder. Build 1bf4edf2 ran out of memory without both, because the
+  builder refused the extra swap that time.
+
 - **iOS signing**: the widget is an app extension (`xyz.snapstudios.pockethome.widget`) sharing the
   App Group `group.xyz.snapstudios.pockethome` with the app. The `expo-widgets` plugin declares it
   in `extra.eas.build.experimental.ios.appExtensions`, so EAS creates both provisioning profiles
