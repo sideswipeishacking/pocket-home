@@ -1,0 +1,9 @@
+{
+  "platforms": ["apple", "android"],
+  "apple": {
+    "modules": ["PocketVisionModule"]
+  },
+  "android": {
+    "modules": ["expo.modules.pocketvision.PocketVisionModule"]
+  }
+}

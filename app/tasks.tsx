@@ -18,7 +18,8 @@ import { addChore, queryChores, queryHistory, querySchedule } from '@/features/c
 import { addDays, dayName, describeRule, localDate, parseRule } from '@/features/chores/rules';
 import { ChoreEditor } from '@/features/chores/ui/ChoreEditor';
 import { OccurrenceRow } from '@/features/chores/ui/OccurrenceRow';
-import { readScheduleContext } from '@/features/household/context';
+import { readScheduleContext, readSettings } from '@/features/household/context';
+import { XP_RULES } from '@/features/rewards/xp';
 import { useLayout } from '@/lib/useLayout';
 import { useNow } from '@/lib/useNow';
 import { currentUserId } from '@/lib/user';
@@ -38,8 +39,14 @@ const TABLES = [
 export default function Tasks() {
   const now = useNow();
   const { isTabletLayout } = useLayout();
-  const tz = useDbQuery(
-    () => readScheduleContext(currentUserId()).timeZone,
+  const { tz, xpEnabled } = useDbQuery(
+    () => {
+      const userId = currentUserId();
+      return {
+        tz: readScheduleContext(userId).timeZone,
+        xpEnabled: readSettings(userId).xp_enabled,
+      };
+    },
     ['household_settings'],
     [],
   );
@@ -86,6 +93,7 @@ export default function Tasks() {
             key={`${o.choreId}-${o.dueAt.toISOString()}`}
             occ={o}
             timeZone={tz}
+            xp={xpEnabled ? XP_RULES.task : null}
             onPress={() => setEditing(data.chores.find((c) => c.id === o.choreId) ?? null)}
           />
         ))

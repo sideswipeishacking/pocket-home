@@ -1,6 +1,9 @@
 import {
+  afterWork,
   describeRule,
+  duringWork,
   localTime,
+  workHours,
   occurrencesBetween,
   parseRule,
   scheduleBetween,
@@ -42,7 +45,7 @@ const local = (occ: { dueAt: Date }[]) =>
   occ.map((o) => `${o.dueAt.toISOString()} ${localTime(o.dueAt, tz)}`);
 
 describe('seeded schedule (as specified)', () => {
-  it('derives after-school airing from the timetable plus one hour of travel', () => {
+  it('derives after-work airing from the work times plus one hour of travel', () => {
     const occ = occurrencesBetween(
       chore('school', { type: 'school' }),
       at('2027-01-11T00:00:00Z'),
@@ -56,7 +59,7 @@ describe('seeded schedule (as specified)', () => {
       '2027-01-14 17:20',
       '2027-01-15 14:15',
     ]);
-    expect(occ[0]?.reason).toBe('School ends 15:35 (timetable) + 60 min travel');
+    expect(occ[0]?.reason).toBe('Work ends 15:35 (work times) + 60 min travel');
   });
 
   it('skips holidays and applies one-off finish times', () => {
@@ -293,5 +296,72 @@ describe('rules as data', () => {
         }),
       ),
     ).toBe('Second Sunday every 3 months at 10:00');
+  });
+});
+
+describe('work times', () => {
+  const work: ScheduleContext = {
+    ...ctx,
+    timetable: [
+      { weekday: 1, start_time: '08:00:00', finish_time: '16:30:00' },
+      { weekday: 3, start_time: null, finish_time: '12:00:00' },
+    ],
+  };
+
+  it('reads start and finish, and assumes 08:00 when no start was saved', () => {
+    expect(workHours('2027-01-11', work)).toMatchObject({
+      start: '08:00',
+      finish: '16:30',
+      startAssumed: false,
+    });
+    expect(workHours('2027-01-13', work)).toMatchObject({ start: '08:00', startAssumed: true });
+    expect(workHours('2027-01-12', work)).toBeNull();
+  });
+
+  it('knows when an instant is during work (start inclusive, finish exclusive)', () => {
+    expect(duringWork(at('2027-01-11T07:00:00Z'), work)).not.toBeNull(); // 08:00 local
+    expect(duringWork(at('2027-01-11T15:29:00Z'), work)).not.toBeNull(); // 16:29
+    expect(duringWork(at('2027-01-11T15:30:00Z'), work)).toBeNull(); // 16:30
+    expect(duringWork(at('2027-01-11T06:59:00Z'), work)).toBeNull(); // 07:59
+    expect(duringWork(at('2027-01-12T10:00:00Z'), work)).toBeNull(); // Tuesday: no work
+  });
+
+  it('moves a time inside work hours to finish + travel', () => {
+    expect(afterWork(at('2027-01-11T09:00:00Z'), work)?.at.toISOString()).toBe(
+      '2027-01-11T16:30:00.000Z', // 17:30 local
+    );
+    expect(afterWork(at('2027-01-11T17:00:00Z'), work)).toBeNull();
+  });
+
+  it('never schedules a chore during work', () => {
+    const occ = occurrencesBetween(
+      chore('vacuum', { type: 'weekdays', days: [1, 2], time: '10:00' }),
+      at('2027-01-11T00:00:00Z'),
+      at('2027-01-13T00:00:00Z'),
+      work,
+    );
+    expect(occ.map((o) => `${o.date} ${localTime(o.dueAt, tz)}`)).toEqual([
+      '2027-01-11 17:30',
+      '2027-01-12 10:00',
+    ]);
+    expect(occ[0]?.reason).toBe(
+      'Every Monday, Tuesday at 10:00, moved after work (ends 16:30 + 60 min travel)',
+    );
+  });
+
+  it('leaves days off alone', () => {
+    const off: ScheduleContext = {
+      ...work,
+      exceptions: [
+        { starts_on: '2027-01-11', ends_on: '2027-01-11', kind: 'holiday', finish_time: null },
+      ],
+    };
+    const occ = occurrencesBetween(
+      chore('vacuum', { type: 'weekdays', days: [1], time: '10:00' }),
+      at('2027-01-11T00:00:00Z'),
+      at('2027-01-12T00:00:00Z'),
+      off,
+    );
+    expect(occ.map((o) => localTime(o.dueAt, tz))).toEqual(['10:00']);
   });
 });

@@ -1,10 +1,17 @@
-import * as Haptics from 'expo-haptics';
-import { ActivityIndicator, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { ActivityIndicator, Pressable, StyleSheet, View } from 'react-native';
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 
 import { colors, radius, space, touchTarget } from '@/theme';
 import { shade } from '@/theme/color';
 
 import { AppText } from './AppText';
+import { EASE_OUT } from './fx/motion';
+import { haptic, useFxReduceMotion } from './fx/prefs';
 import { PixelIcon } from './PixelIcon';
 import type { PixelIconName } from './pixelIcons';
 
@@ -20,6 +27,8 @@ type Props = {
   /** Spoken after the label, e.g. what happens next. */
   accessibilityHint?: string;
   fullWidth?: boolean;
+  /** 'large' for the one main action of a card (taller, bigger label). */
+  size?: 'regular' | 'large';
   testID?: string;
 };
 
@@ -51,7 +60,12 @@ const fills: Record<Variant, { bg: string; fg: string; edge: string; border: str
   },
 };
 
-/** Pixel-style button: flat face with a solid bottom edge that sinks when pressed. */
+const PRESSED_SCALE = 0.96;
+
+/**
+ * Pixel-style button: flat face with a solid bottom edge that sinks when pressed, a quick squish
+ * on touch (springing back on release) and a light haptic when it fires.
+ */
 export function Button({
   label,
   onPress,
@@ -61,18 +75,20 @@ export function Button({
   disabled = false,
   accessibilityHint,
   fullWidth = true,
+  size = 'regular',
   testID,
 }: Props) {
   const fill = fills[variant];
   const inactive = disabled || loading;
+  const reduceMotion = useFxReduceMotion();
+  const scale = useSharedValue(1);
+  const large = size === 'large';
+
+  const squish = useAnimatedStyle(() => ({ transform: [{ scale: scale.get() }] }));
 
   const handlePress = () => {
     if (inactive) return;
-    if (variant === 'primary' || variant === 'danger') {
-      if (Platform.OS !== 'web') {
-        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
-      }
-    }
+    haptic('light');
     onPress();
   };
 
@@ -80,6 +96,14 @@ export function Button({
     <Pressable
       testID={testID}
       onPress={handlePress}
+      onPressIn={() => {
+        if (!inactive && !reduceMotion)
+          scale.set(withTiming(PRESSED_SCALE, { duration: 100, easing: EASE_OUT }));
+      }}
+      onPressOut={() => {
+        if (!reduceMotion) scale.set(withSpring(1, { duration: 260, dampingRatio: 0.5 }));
+      }}
+      pressRetentionOffset={12}
       disabled={inactive}
       accessibilityRole="button"
       accessibilityLabel={label}
@@ -89,27 +113,35 @@ export function Button({
       hitSlop={variant === 'ghost' ? 4 : 0}
       style={fullWidth ? styles.fullWidth : styles.inline}>
       {({ pressed }) => (
-        <View
-          style={[
-            styles.face,
-            {
-              backgroundColor: fill.bg,
-              borderColor: fill.border,
-              borderBottomColor: variant === 'ghost' ? 'transparent' : fill.edge,
-              borderBottomWidth: pressed && !inactive ? 1 : 4,
-              marginTop: pressed && !inactive ? 3 : 0,
-              opacity: disabled && !loading ? 0.5 : 1,
-            },
-          ]}>
-          {loading ? (
-            <ActivityIndicator color={fill.fg} accessibilityElementsHidden />
-          ) : icon ? (
-            <PixelIcon name={icon} size={18} color={fill.fg} />
-          ) : null}
-          <AppText variant="bodyStrong" style={{ color: fill.fg }} numberOfLines={2}>
-            {label}
-          </AppText>
-        </View>
+        <Animated.View style={squish}>
+          <View
+            style={[
+              styles.face,
+              large ? styles.large : null,
+              {
+                backgroundColor: fill.bg,
+                borderColor: fill.border,
+                borderBottomColor: variant === 'ghost' ? 'transparent' : fill.edge,
+                borderBottomWidth: pressed && !inactive ? 1 : large ? 5 : 4,
+                marginTop: pressed && !inactive ? (large ? 4 : 3) : 0,
+                opacity: disabled && !loading ? 0.5 : 1,
+              },
+            ]}>
+            {loading ? (
+              <ActivityIndicator color={fill.fg} accessibilityElementsHidden />
+            ) : icon ? (
+              <PixelIcon name={icon} size={large ? 24 : 18} color={fill.fg} />
+            ) : null}
+            <AppText
+              variant={large ? 'heading' : 'bodyStrong'}
+              // Heading size only: the label is part of the button, not a heading.
+              accessibilityRole="text"
+              style={{ color: fill.fg }}
+              numberOfLines={2}>
+              {label}
+            </AppText>
+          </View>
+        </Animated.View>
       )}
     </Pressable>
   );
@@ -129,4 +161,5 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: space.sm,
   },
+  large: { minHeight: touchTarget + 16, paddingVertical: space.lg, gap: space.md },
 });

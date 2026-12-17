@@ -11,3 +11,8 @@ appId: xyz.snapstudios.pockethome
       visible:
         id: 'sign-in-username'
     file: sign-in-steps.yaml
+# The daily greeting covers Today for about 2.5 s after launch; let it fade before going on.
+- extendedWaitUntil:
+    notVisible:
+      id: 'today-greeting'
+    timeout: 8000

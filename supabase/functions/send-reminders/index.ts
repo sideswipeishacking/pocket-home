@@ -6,8 +6,9 @@
 //   - waste collection reminders (evening before; morning only if not marked ready),
 //   - stock alerts the app opened with notified_at = null (state transitions only),
 //   - one daily digest at the household's digest time when alerts are open.
-// Quiet hours (household time zone) hold everything back until they end. Each reminder is
-// recorded in sent_notifications first, so it goes out at most once even if two runs overlap.
+// Quiet hours and work hours (household time zone) hold everything back until they end; a digest
+// due during work goes out at finish + travel time. Each reminder is recorded in
+// sent_notifications first, so it goes out at most once even if two runs overlap.
 // Never logs tokens or message contents.
 
 import { adminClient } from '../_shared/supabase.ts';
@@ -59,11 +60,49 @@ function parts(at: Date, timeZone: string) {
     weekday: 'short',
   }).formatToParts(at);
   const get = (t: string) => f.find((p) => p.type === t)?.value ?? '';
+  const weekday = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(get('weekday')) + 1;
   return {
     date: `${get('year')}-${get('month')}-${get('day')}`,
     time: `${get('hour')}:${get('minute')}`,
-    weekend: get('weekday') === 'Sat' || get('weekday') === 'Sun',
+    weekday,
+    weekend: weekday >= 6,
   };
+}
+
+/** Work times (school_timetable + school_exceptions), as in src/features/chores/rules.ts. */
+type Work = {
+  timetable: { weekday: number; start_time: string | null; finish_time: string }[];
+  exceptions: {
+    starts_on: string;
+    ends_on: string;
+    kind: string;
+    start_time: string | null;
+    finish_time: string | null;
+  }[];
+  travel: number;
+};
+
+const DEFAULT_WORK_START = '08:00';
+
+function workHours(at: Date, work: Work, tz: string): { start: number; finish: number } | null {
+  const local = parts(at, tz);
+  const covering = work.exceptions.filter(
+    (e) => e.starts_on <= local.date && e.ends_on >= local.date,
+  );
+  if (covering.some((e) => e.kind === 'holiday')) return null;
+  const row = work.timetable.find((t) => t.weekday === local.weekday);
+  const override = covering.find((e) => e.kind === 'override' && e.finish_time);
+  const finish = override?.finish_time ?? row?.finish_time;
+  if (!finish) return null;
+  const start = minutes(override?.start_time ?? row?.start_time ?? DEFAULT_WORK_START);
+  return start < minutes(finish) ? { start, finish: minutes(finish) } : null;
+}
+
+function inWork(at: Date, work: Work, tz: string): boolean {
+  const hours = workHours(at, work, tz);
+  if (!hours) return false;
+  const m = minutes(parts(at, tz).time);
+  return m >= hours.start && m < hours.finish;
 }
 
 const minutes = (hhmm: string) => {
@@ -85,12 +124,15 @@ function addDays(date: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
-/** Due now, or held back by quiet hours that have just ended. */
-function isDue(at: Date, now: Date, prefs: Prefs, tz: string): boolean {
+/** Due now, or held back by quiet hours or work hours that have just ended. */
+function isDue(at: Date, now: Date, prefs: Prefs, tz: string, work: Work): boolean {
   const age = now.getTime() - at.getTime();
   if (age < 0) return false;
   if (age <= FRESH_MS) return true;
-  return age <= DEFERRED_MS && inQuiet(at, prefs.quiet_hours_start, prefs.quiet_hours_end, tz);
+  return (
+    age <= DEFERRED_MS &&
+    (inQuiet(at, prefs.quiet_hours_start, prefs.quiet_hours_end, tz) || inWork(at, work, tz))
+  );
 }
 
 async function sendExpo(tokens: string[], messages: Message[]) {
@@ -166,11 +208,28 @@ Deno.serve(async (req) => {
     if (tokens.length === 0 && !dryRun) continue;
     const { data: settings } = await admin
       .from('household_settings')
-      .select('time_zone')
+      .select('time_zone, travel_offset_minutes')
       .eq('user_id', userId)
       .maybeSingle();
     const tz = (settings?.time_zone as string | null) ?? 'Europe/Vienna';
     if (inQuiet(now, prefs.quiet_hours_start, prefs.quiet_hours_end, tz)) continue;
+    const [{ data: timetable }, { data: exceptions }] = await Promise.all([
+      admin
+        .from('school_timetable')
+        .select('weekday, start_time, finish_time')
+        .eq('user_id', userId),
+      admin
+        .from('school_exceptions')
+        .select('starts_on, ends_on, kind, start_time, finish_time')
+        .eq('user_id', userId),
+    ]);
+    const work: Work = {
+      timetable: (timetable ?? []) as Work['timetable'],
+      exceptions: (exceptions ?? []) as Work['exceptions'],
+      travel: (settings?.travel_offset_minutes as number | null) ?? 60,
+    };
+    // Nothing is sent during work; held reminders go out on the first run after it.
+    if (inWork(now, work, tz)) continue;
 
     const messages: Message[] = [];
 
@@ -197,7 +256,7 @@ Deno.serve(async (req) => {
         };
         if (!chore?.is_active) continue;
         const at = new Date(occ.snoozed_until ?? occ.due_at);
-        if (!isDue(at, now, prefs, tz)) continue;
+        if (!isDue(at, now, prefs, tz, work)) continue;
         const local = parts(new Date(occ.due_at), tz);
         const key = occ.snoozed_until ? `${occ.id}:snooze:${occ.snoozed_until}` : occ.id;
         if (chore.kind === 'collection') {
@@ -280,9 +339,10 @@ Deno.serve(async (req) => {
     // Daily digest ------------------------------------------------------------------------------
     if (prefs.forecast_enabled) {
       const local = parts(now, tz);
-      const at = minutes(
-        (local.weekend ? prefs.weekend_digest_time : prefs.digest_time).slice(0, 5),
-      );
+      let at = minutes((local.weekend ? prefs.weekend_digest_time : prefs.digest_time).slice(0, 5));
+      // A digest time inside work hours moves to finish + travel time.
+      const hours = workHours(now, work, tz);
+      if (hours && at >= hours.start && at < hours.finish) at = hours.finish + work.travel;
       const m = minutes(local.time);
       if (m >= at && m < at + 15) {
         const { count } = await admin

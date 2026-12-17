@@ -29,6 +29,11 @@ import { categories, type CategoryKey } from '@/features/inventory/categories';
 import { breadcrumb, createItem, queryLocations, queryProducts } from '@/features/inventory/repo';
 import { LocationPicker } from '@/features/inventory/ui/LocationPicker';
 import { receiptImageUri, saveReceiptPhoto } from '@/features/receipts/images';
+import {
+  isTextReaderAvailable,
+  readText as readPhotoText,
+  receiptTextFromOcr,
+} from '@/features/recognition';
 import { normalise, SUGGEST } from '@/features/receipts/match';
 import {
   addManualLine,
@@ -74,6 +79,7 @@ export function ReceiptReview({ receiptId }: Props) {
   );
   const [imageUri, setImageUri] = useState<string | null>(null);
   const [text, setText] = useState('');
+  const [reading, setReading] = useState(false);
   const [result, setResult] = useState<{
     tone: 'success' | 'info' | 'warning';
     text: string;
@@ -125,19 +131,48 @@ export function ReceiptReview({ receiptId }: Props) {
       camera ? ImagePicker.launchCameraAsync(options) : ImagePicker.launchImageLibraryAsync(options)
     ).catch(() => null);
     if (!picked || picked.canceled || !picked.assets[0]) return;
-    setImageUri(saveReceiptPhoto(receiptId, picked.assets[0].uri));
+    const uri = picked.assets[0].uri;
+    setImageUri(saveReceiptPhoto(receiptId, uri));
+    if (!isTextReaderAvailable()) return;
+    // Read on the phone (Apple Vision / ML Kit); nothing is uploaded for reading.
+    setReading(true);
+    try {
+      const read = receiptTextFromOcr(await readPhotoText(uri));
+      if (read.trim()) {
+        setText(read);
+        applyText(read);
+      } else {
+        setResult({
+          tone: 'warning',
+          text: 'No text found on the photo. Retake it flat and in good light, or type the lines.',
+        });
+      }
+    } catch {
+      setResult({ tone: 'warning', text: "The photo couldn't be read. Type or paste the lines." });
+    } finally {
+      setReading(false);
+    }
+  };
+
+  const applyText = (source: string) => {
+    const r = applyReceiptText(receiptId, source);
+    const notes = [
+      r.skipped.length ? `Ignored ${r.skipped.length} (headers, card info).` : '',
+      r.flagged ? `${r.flagged} unclear, marked “Check”.` : 'Check the ones marked “Check”.',
+      r.balanced === false ? 'The lines don’t add up to the printed total yet: compare them.' : '',
+      r.balanced === true ? 'The lines add up to the printed total.' : '',
+    ];
+    setResult({
+      tone: r.lines > 0 ? (r.balanced === false ? 'warning' : 'success') : 'warning',
+      text:
+        r.lines > 0
+          ? `Read ${r.lines} lines. ${notes.filter(Boolean).join(' ')}`
+          : 'No priced lines found. Each line needs a name and a price, like “Milch 1,29”.',
+    });
   };
 
   const readText = () => {
-    if (!text.trim()) return;
-    const r = applyReceiptText(receiptId, text);
-    setResult({
-      tone: r.lines > 0 ? 'success' : 'warning',
-      text:
-        r.lines > 0
-          ? `Read ${r.lines} lines.${r.skipped.length ? ` Ignored ${r.skipped.length} (headers, card info).` : ''} Check the ones marked “Check”.`
-          : 'No priced lines found. Each line needs a name and a price, like “Milch 1,29”.',
-    });
+    if (text.trim()) applyText(text);
   };
 
   const openLine = (line: ReceiptLine) => {
@@ -244,10 +279,15 @@ export function ReceiptReview({ receiptId }: Props) {
   const entry = !confirmed ? (
     <Card>
       <SectionHeader title="Receipt lines" icon="edit" iconColour={colors.accent.cyan} />
-      <AppText variant="caption" tone="secondary">
-        Text is not read from the photo automatically. Paste the lines (your phone can usually copy
-        text from a photo) or type them, one per line with the price, e.g. “Milch 1L 1,29”.
-      </AppText>
+      {reading ? (
+        <AppText tone="info">Reading the receipt on this phone…</AppText>
+      ) : (
+        <AppText variant="caption" tone="secondary">
+          {isTextReaderAvailable()
+            ? 'Take a photo and the lines are read on this phone. You can also paste or type them, one per line with the price, e.g. “Milch 1L 1,29”.'
+            : 'Paste the lines (your phone can usually copy text from a photo) or type them, one per line with the price, e.g. “Milch 1L 1,29”. Reading photos comes with the next app version.'}
+        </AppText>
+      )}
       <TextField
         label="Paste or type lines"
         value={text}

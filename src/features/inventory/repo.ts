@@ -180,6 +180,10 @@ export type NewItemInput = {
   labelImagePath?: string | null;
   /** Add to this product instead of creating a new one. */
   productId?: string;
+  /** Pack details (nutrition, full name, photos, …) for a new product. */
+  details?: Partial<
+    Omit<Product, 'id' | 'user_id' | 'name' | 'brand' | 'category' | 'pack_size' | 'barcode'>
+  >;
 };
 
 /** Create (or reuse) the product and its stock at a location; counts go in as a stocktake event. */
@@ -210,6 +214,7 @@ export function createItem(input: NewItemInput): { productId: string; itemId: st
         needs_review: input.needsReview,
         label_image_path: input.labelImagePath ?? null,
         unit: null,
+        ...input.details,
       },
     });
   } else {

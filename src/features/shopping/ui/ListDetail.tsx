@@ -19,6 +19,7 @@ import {
   TextField,
   ToggleRow,
 } from '@/components';
+import { AnimatedCheck } from '@/components/fx';
 import type { ListItemState } from '@/db/schema';
 import { useDbQuery } from '@/db/useDbQuery';
 import { queryProducts } from '@/features/inventory/repo';
@@ -137,8 +138,9 @@ export function ListDetail({ listId, embedded = false }: { listId: string; embed
     return parts.join(' · ');
   };
 
-  const toggle = (row: Row) => {
-    const next: ListItemState = row.item.state === 'planned' ? 'picked' : 'planned';
+  // Ticked means in the cart; the box shows the new state on the tap itself (AnimatedCheck).
+  const toggle = (row: Row, inCart: boolean) => {
+    const next: ListItemState = inCart ? 'picked' : 'planned';
     setItemState(row.item.id, next);
   };
 
@@ -146,17 +148,13 @@ export function ListDetail({ listId, embedded = false }: { listId: string; embed
     const checked = row.item.state !== 'planned';
     return (
       <View key={row.item.id} style={styles.itemRow}>
-        <Pressable
-          onPress={() => toggle(row)}
-          accessibilityRole="checkbox"
-          accessibilityState={{ checked }}
+        <AnimatedCheck
+          checked={checked}
+          onChange={(next) => toggle(row, next)}
           accessibilityLabel={`${itemName(row)}${checked ? ', in cart' : ''}`}
-          style={styles.check}
-          testID={`list-check-${itemName(row)}`}>
-          <View style={[styles.box, checked ? styles.boxOn : null]}>
-            {checked ? <PixelIcon name="check" size={16} color={colors.text.onAccent} /> : null}
-          </View>
-        </Pressable>
+          colour={colors.accent.cyan}
+          testID={`list-check-${itemName(row)}`}
+        />
         {row.product ? (
           <SpriteView product={row.product} size={36} />
         ) : (
@@ -565,22 +563,6 @@ const styles = StyleSheet.create({
     gap: space.sm,
     minHeight: touchTarget + 8,
   },
-  check: {
-    width: touchTarget,
-    height: touchTarget,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  box: {
-    width: 24,
-    height: 24,
-    borderRadius: 4,
-    borderWidth: 2,
-    borderColor: colors.border.control,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  boxOn: { backgroundColor: colors.accent.mint, borderColor: colors.accent.mint },
   chips: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   chip: {
     flexDirection: 'row',

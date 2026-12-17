@@ -45,9 +45,7 @@ export default function Home() {
 
   const railWidth = isTabletLayout ? 96 : 0;
   const content = width - railWidth - space.xl * 2;
-  const houseWidth = isTabletLayout
-    ? Math.min(560, Math.floor(content * 0.55))
-    : Math.min(content, 520);
+  const houseWidth = Math.min(560, Math.floor(content * 0.55));
   const cardColumns = layout === 'wide' ? 2 : isTabletLayout ? 1 : 2;
 
   const search = (
@@ -156,10 +154,12 @@ export default function Home() {
         </View>
       ) : (
         <>
-          <View style={styles.center}>
+          {/* Phones: the dollhouse runs edge to edge, out of the screen's side padding. */}
+          <View style={styles.bleed}>
             <HouseView
               rooms={data.rooms}
-              width={houseWidth}
+              width={width}
+              bleed
               onOpen={(id) => router.push({ pathname: '/room/[id]', params: { id: id } })}
             />
           </View>
@@ -200,6 +200,6 @@ const styles = StyleSheet.create({
   cards: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm, justifyContent: 'space-between' },
   columns: { flexDirection: 'row', gap: space.xl, alignItems: 'flex-start' },
   side: { flex: 1, gap: space.lg },
-  center: { alignItems: 'center' },
+  bleed: { marginHorizontal: -space.xl },
   section: { gap: space.xs },
 });

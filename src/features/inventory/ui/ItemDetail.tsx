@@ -21,6 +21,16 @@ import {
   ToggleRow,
 } from '@/components';
 import { useDbQuery } from '@/db/useDbQuery';
+import {
+  emptyExtra,
+  extraFromProduct,
+  productValues,
+  type ProductExtra,
+} from '@/features/food/product-info';
+import { ProductInfoCard } from '@/features/food/ui/ProductInfoCard';
+import { ProductInfoForm } from '@/features/food/ui/ProductInfoForm';
+import { UsePanel } from '@/features/food/ui/UsePanel';
+import { parsePackSize } from '@/features/food/units';
 import { categoryFor, type CategoryKey } from '@/features/inventory/categories';
 import { forecast, forecastText } from '@/features/inventory/forecast';
 import {
@@ -56,7 +66,7 @@ const reasonText: Record<string, string> = {
   move_in: 'Moved here',
 };
 
-type Panel = null | 'move' | 'correct' | 'open' | 'min' | 'edit';
+type Panel = null | 'move' | 'correct' | 'open' | 'min' | 'edit' | 'use';
 
 export function ItemDetail({ itemId }: { itemId: string }) {
   const { isTabletLayout } = useLayout();
@@ -84,6 +94,7 @@ export function ItemDetail({ itemId }: { itemId: string }) {
   const [draftOpen, setDraftOpen] = useState(0);
   const [draftMin, setDraftMin] = useState(0);
   const [fields, setFields] = useState<ProductFields | null>(null);
+  const [extra, setExtra] = useState<ProductExtra>(emptyExtra);
 
   if (!data) {
     return (
@@ -130,6 +141,7 @@ export function ItemDetail({ itemId }: { itemId: string }) {
       category: categoryFor(product.category).key as CategoryKey,
       barcode: product.barcode ?? '',
     });
+    setExtra(extraFromProduct(product));
     setPanel(p);
   };
 
@@ -195,6 +207,13 @@ export function ItemDetail({ itemId }: { itemId: string }) {
 
   const actions = (
     <View style={styles.gapSm}>
+      <Button
+        label="Use some"
+        icon="scan"
+        onPress={() => openPanel('use')}
+        accessibilityHint="Pick how much you used: a part of a pack or whole packs"
+        testID="item-use-some"
+      />
       <View style={styles.grid}>
         <View style={styles.cell}>
           <Button
@@ -366,6 +385,7 @@ export function ItemDetail({ itemId }: { itemId: string }) {
             {actions}
           </View>
           <View style={styles.col}>
+            <ProductInfoCard product={product} />
             {details}
             {more}
           </View>
@@ -374,6 +394,7 @@ export function ItemDetail({ itemId }: { itemId: string }) {
         <>
           {hero}
           {actions}
+          <ProductInfoCard product={product} />
           {details}
           {more}
         </>
@@ -466,6 +487,13 @@ export function ItemDetail({ itemId }: { itemId: string }) {
             nameError={fields.name.trim() ? null : 'Enter a name'}
           />
         ) : null}
+        {fields ? (
+          <ProductInfoForm
+            value={extra}
+            onChange={setExtra}
+            basis={parsePackSize(fields.packSize)?.unit ?? null}
+          />
+        ) : null}
         <Button
           label="Save details"
           icon="check"
@@ -480,9 +508,25 @@ export function ItemDetail({ itemId }: { itemId: string }) {
               barcode: fields.barcode.trim() || null,
               needs_review: false,
               ...spriteFieldsFor(fields.name, fields.brand, fields.category),
+              ...productValues(
+                { ...extra, source: extra.source ?? 'manual' },
+                fields.packSize.trim() || null,
+              ),
             });
             setPanel(null);
           }}
+        />
+      </Sheet>
+
+      <Sheet visible={panel === 'use'} title="How much did you use?" onClose={() => setPanel(null)}>
+        <UsePanel
+          product={product}
+          item={item}
+          onUsed={(_result, summary) => {
+            setPanel(null);
+            setMessage({ tone: 'success', text: `Logged: ${summary}` });
+          }}
+          testID="item-use-panel"
         />
       </Sheet>
 

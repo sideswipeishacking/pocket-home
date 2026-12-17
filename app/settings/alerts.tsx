@@ -195,7 +195,7 @@ export default function AlertsSettings() {
           </View>
         </View>
         <ListRow
-          title="Wake times and school timetable"
+          title="Wake times and work times"
           subtitle="Morning airing never fires before your wake time"
           onPress={() => router.push('/settings/schedule')}
         />

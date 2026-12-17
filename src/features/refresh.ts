@@ -63,8 +63,9 @@ export function refreshNow(): Promise<void> {
         await uploadPendingPhotos();
         await uploadPendingLabels(
           queryProducts()
-            .map((p) => p.label_image_path)
-            .filter((p): p is string => !!p),
+            .flatMap((p) => [p.label_image_path, p.front_image_path, p.back_image_path])
+            // Open Food Facts pictures are links, not files of ours.
+            .filter((p): p is string => !!p && !/^https?:/.test(p)),
         );
       });
     } while (again);

@@ -39,7 +39,9 @@ describe('send-reminders', () => {
     const client = await signedInClient(name);
     userId = (await client.auth.getUser()).data.user!.id;
 
-    // Push delivery, chores on, no quiet hours (start = end), Vienna time.
+    // Push delivery, chores on, no quiet hours (start = end), Vienna time. The daily stock digest
+    // is off: it fires in a 15-minute window and would join the run whenever the test happens to
+    // run inside it.
     await admin
       .from('notification_prefs')
       .update({
@@ -47,12 +49,15 @@ describe('send-reminders', () => {
         chores_enabled: true,
         quiet_hours_start: '00:00',
         quiet_hours_end: '00:00',
+        forecast_enabled: false,
       })
       .eq('user_id', userId);
     await admin
       .from('household_settings')
       .update({ time_zone: 'Europe/Vienna' })
       .eq('user_id', userId);
+    // No work hours, so the run below isn't held back by "no notifications during work".
+    await admin.from('school_timetable').delete().eq('user_id', userId);
     await admin.from('push_tokens').insert({
       user_id: userId,
       token: `ExponentPushToken[test-${randomUUID()}]`,
@@ -129,6 +134,41 @@ describe('send-reminders', () => {
       .select('occurrence_key')
       .eq('user_id', userId);
     expect(sent.data).toHaveLength(2);
+  });
+
+  it('holds everything while the household is at work', async () => {
+    await admin
+      .from('stock_alerts')
+      .update({ notified_at: null, level: 'out' })
+      .eq('user_id', userId);
+    // Work from an hour ago until an hour from now, Vienna time.
+    const vienna = (offsetMinutes: number) =>
+      new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Europe/Vienna',
+        hour: '2-digit',
+        minute: '2-digit',
+        hourCycle: 'h23',
+      }).format(new Date(Date.now() + offsetMinutes * 60_000));
+    const viennaWeekday = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Europe/Vienna',
+      weekday: 'short',
+    }).format(new Date());
+    const iso = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].indexOf(viennaWeekday) + 1;
+    expect(iso).toBeGreaterThan(0);
+    const start = vienna(-60);
+    const finish = vienna(60);
+    // Skip around midnight, where "an hour ago" is yesterday.
+    if (start > finish) return;
+    await admin
+      .from('school_timetable')
+      .insert({ user_id: userId, weekday: iso, start_time: start, finish_time: finish });
+    const held = await run();
+    expect((held.json.preview ?? []).filter((p) => p.user === userId)).toEqual([]);
+    await admin.from('school_timetable').delete().eq('user_id', userId);
+    const after = await run();
+    expect((after.json.preview ?? []).filter((p) => p.user === userId).map((p) => p.title)).toEqual(
+      ['Out: Dish soap'],
+    );
   });
 
   it('sends nothing to households that deliver reminders on the device', async () => {

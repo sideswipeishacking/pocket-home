@@ -1,6 +1,13 @@
-import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { router, useIsFocused } from 'expo-router';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Pressable, StyleSheet, View, type HostInstance } from 'react-native';
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withSequence,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 
 import {
   AppText,
@@ -10,13 +17,14 @@ import {
   InlineMessage,
   ListRow,
   PixelIcon,
-  ProgressBar,
   Screen,
   SectionHeader,
   StateBadge,
   SyncPill,
   Tag,
 } from '@/components';
+import { AnimatedCheck, Appear, fx } from '@/components/fx';
+import { FILL } from '@/components/fx/motion';
 import { TabHeader } from '@/components/TabHeader';
 import { useDbQuery } from '@/db/useDbQuery';
 import { isSyntheticEmail } from '@/features/auth/credentials';
@@ -29,26 +37,36 @@ import {
   snoozeOccurrence,
   toggleWeekendItem,
   weekendPrep,
-  xpFromHistory,
+  type ScheduledItem,
 } from '@/features/chores/repo';
 import { localTime } from '@/features/chores/rules';
 import { OccurrenceRow } from '@/features/chores/ui/OccurrenceRow';
-import { readPrefs, readScheduleContext, readSettings } from '@/features/household/context';
+import { readPrefs, readScheduleContext } from '@/features/household/context';
 import { productTotals, queryItems } from '@/features/inventory/repo';
 import { permissionStatus } from '@/features/notifications/setup';
+import {
+  finishedYesterday,
+  greetingFor,
+  openVersion,
+  setShownGreeting,
+  shownGreeting,
+  subscribeOpens,
+  subscribeShownGreeting,
+  takeGreeting,
+  watchOpens,
+} from '@/features/rewards/greeting';
+import { readCompletedSince } from '@/features/rewards/history';
+import { DailyGreeting } from '@/features/rewards/ui/DailyGreeting';
+import { TodayHero } from '@/features/rewards/ui/TodayHero';
+import { useRewards } from '@/features/rewards/useRewards';
+import { XP_RULES } from '@/features/rewards/xp';
 import { addProductToDefaultList } from '@/features/shopping/repo';
+import { useReduceMotion } from '@/lib/motion';
 import { useLayout } from '@/lib/useLayout';
 import { useNow } from '@/lib/useNow';
 import { currentUserId } from '@/lib/user';
 import { SpriteView } from '@/sprites';
 import { colors, radius, space, touchTarget } from '@/theme';
-
-function greeting(hour: number): string {
-  if (hour >= 5 && hour < 12) return 'Good morning';
-  if (hour >= 12 && hour < 18) return 'Good afternoon';
-  if (hour >= 18 && hour < 23) return 'Good evening';
-  return 'Hello';
-}
 
 const TABLES = [
   'chores',
@@ -63,11 +81,17 @@ const TABLES = [
   'products',
 ] as const;
 
+const keyOf = (o: Pick<ScheduledItem, 'choreId' | 'dueAt'>) =>
+  `${o.choreId}-${o.dueAt.toISOString()}`;
+
 export default function Today() {
   const session = useSession();
   const username = useUsername();
   const now = useNow();
-  const { isTabletLayout } = useLayout();
+  const { isTabletLayout, width } = useLayout();
+  const reduceMotion = useReduceMotion();
+  const isFocused = useIsFocused();
+  const xp = useRewards();
   const user = session?.user;
   const needsRecoveryEmail = isSyntheticEmail(user?.email) && !user?.new_email;
   const [remindersOn, setRemindersOn] = useState<boolean | null>(null);
@@ -96,7 +120,6 @@ export default function Today() {
         today,
         prep: weekendPrep(now),
         alerts,
-        xp: readSettings(userId).xp_enabled ? xpFromHistory() : null,
         prefs: readPrefs(userId),
       };
     },
@@ -104,7 +127,20 @@ export default function Today() {
     [now],
   );
 
-  const open = data.today.filter((o) => o.status === 'open' || o.status === 'snoozed');
+  // "Done" on the next-task card counts at once, until the data that comes back replaces it.
+  const [pendingDone, setPendingDone] = useState<{ key: string; data: typeof data } | null>(null);
+  const optimisticKey = pendingDone && pendingDone.data === data ? pendingDone.key : null;
+  const isDone = (o: ScheduledItem) => o.status === 'done' || keyOf(o) === optimisticKey;
+
+  const counted = data.today.filter((o) => o.status !== 'skipped');
+  const doneCount = counted.filter(isDone).length;
+  const total = counted.length;
+  const left = total - doneCount;
+  const allDone = total > 0 && left === 0;
+
+  const open = data.today.filter(
+    (o) => (o.status === 'open' || o.status === 'snoozed') && keyOf(o) !== optimisticKey,
+  );
   const upcoming = open.filter((o) => o.dueAt.getTime() + o.windowMinutes * 60_000 > now.getTime());
   const next = upcoming.find((o) => !o.kind.startsWith('airing')) ?? upcoming[0] ?? null;
   const airing = data.today.filter((o) => o.kind.startsWith('airing'));
@@ -112,56 +148,149 @@ export default function Today() {
   const uniqueAlerts = data.alerts.filter(
     (a, i) => data.alerts.findIndex((b) => b.alert.product_id === a.alert.product_id) === i,
   );
+  const xpOn = xp !== null;
+
+  // Everything due today just got done (not: it already was when Today opened).
+  const wasAllDone = useRef(allDone);
+  useEffect(() => {
+    const finished = allDone && !wasAllDone.current;
+    wasAllDone.current = allDone;
+    if (!finished || !isFocused) return;
+    // After the last tick's own pop.
+    const timer = setTimeout(() => fx.confetti(), 380);
+    return () => clearTimeout(timer);
+  }, [allDone, isFocused]);
+
+  // Daily greeting: once per open (cold start or back after 15+ minutes), while Today is showing.
+  const greeting = useSyncExternalStore(subscribeShownGreeting, shownGreeting, shownGreeting);
+  const opens = useSyncExternalStore(subscribeOpens, openVersion, openVersion);
+  useEffect(() => {
+    watchOpens();
+    return () => setShownGreeting(null);
+  }, []);
+  useEffect(() => {
+    if (!isFocused || !takeGreeting()) return;
+    let yesterday = 0;
+    try {
+      const since = new Date(Date.now() - 3 * 86_400_000).toISOString();
+      yesterday = finishedYesterday(readCompletedSince(since), new Date(), data.tz);
+    } catch {
+      yesterday = 0;
+    }
+    setShownGreeting({ yesterday });
+    // Only a new open or coming into view shows it; data changes don't.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isFocused, opens]);
+
+  // The next-task card celebrates its Done: a squeeze, a mint flash, burst and +XP from the button.
+  const pulse = useSharedValue(0);
+  const doneButton = useRef<HostInstance>(null);
+  const cardStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: reduceMotion ? 1 : 1 + pulse.get() * 0.025 }],
+  }));
+  const flashStyle = useAnimatedStyle(() => ({ opacity: pulse.get() }));
+
+  const finishing = useRef<string | null>(null);
+  const finishNext = (occ: ScheduledItem) => {
+    const key = keyOf(occ);
+    if (finishing.current === key) return;
+    finishing.current = key;
+    // Feedback on the tap itself; the card swaps once the button is measured (the next task's
+    // content replaces it), a frame later at most.
+    fx.success();
+    pulse.set(
+      withSequence(
+        withTiming(1, { duration: 90 }),
+        reduceMotion
+          ? withTiming(0, { duration: 300 })
+          : withSpring(0, { duration: 420, dampingRatio: 0.5 }),
+      ),
+    );
+    const measured = Promise.race([
+      fx.centreOf(doneButton),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 80)),
+    ]);
+    void measured.then((c) => {
+      setPendingDone({ key, data });
+      void completeOccurrence(occ).finally(() => {
+        if (finishing.current === key) finishing.current = null;
+      });
+      if (c) fx.burst(c.x, c.y, colors.accent.cyan);
+      fx.xp(XP_RULES.task, c?.x, c ? c.y - 24 : undefined);
+    });
+  };
 
   const nextCard = (
-    <Card testID="today-next">
-      <SectionHeader
-        title="Next task"
-        icon="clock"
-        iconColour={colors.accent.cyan}
-        action={{ label: 'View all', onPress: () => router.push('/tasks') }}
-      />
-      {next ? (
-        <>
-          <AppText variant="heading">{next.title}</AppText>
-          <AppText tone="secondary">{`${localTime(next.dueAt, data.tz)}–${localTime(new Date(next.dueAt.getTime() + next.windowMinutes * 60_000), data.tz)} · ${next.reason}`}</AppText>
-          {next.checklist.length > 0 && !next.kind.startsWith('weekend') ? (
-            <AppText tone="secondary">{next.checklist.join(' · ')}</AppText>
-          ) : null}
-          <View style={styles.actions}>
-            <View style={styles.action}>
+    <Animated.View style={cardStyle}>
+      <Card testID="today-next" style={styles.nextCard}>
+        <Animated.View style={[styles.flash, flashStyle]} />
+        <SectionHeader
+          title="Next task"
+          icon="clock"
+          iconColour={colors.accent.cyan}
+          action={{ label: 'View all', onPress: () => router.push('/tasks') }}
+        />
+        {next ? (
+          <Appear key={keyOf(next)} from="right" reduceMotion={reduceMotion} style={styles.next}>
+            <AppText variant="heading" style={styles.nextTitle}>
+              {next.title}
+            </AppText>
+            <View style={styles.when}>
+              <PixelIcon name="clock" size={12} color={colors.accent.cyan} />
+              <AppText variant="bodyStrong" tone="info">
+                {`${localTime(next.dueAt, data.tz)}–${localTime(new Date(next.dueAt.getTime() + next.windowMinutes * 60_000), data.tz)}`}
+              </AppText>
+              {next.status === 'snoozed' ? <Tag label="Snoozed" tone="warning" /> : null}
+            </View>
+            <AppText tone="secondary">{next.reason}</AppText>
+            {next.checklist.length > 0 && !next.kind.startsWith('weekend') ? (
+              <AppText tone="secondary">{next.checklist.join(' · ')}</AppText>
+            ) : null}
+            <View ref={doneButton} collapsable={false}>
               <Button
-                label="Done"
+                label={xpOn ? `Done  +${XP_RULES.task} XP` : 'Done'}
                 icon="check"
-                onPress={() => void completeOccurrence(next)}
+                size="large"
+                onPress={() => finishNext(next)}
+                accessibilityHint={`Marks ${next.title} as done`}
                 testID="today-done"
               />
             </View>
-            <View style={styles.action}>
-              <Button
-                label="Snooze 15 min"
-                variant="secondary"
-                onPress={() =>
-                  void snoozeOccurrence(next, 15).then(() =>
-                    setNote(`${next.title}: snoozed 15 minutes.`),
-                  )
-                }
-              />
+            <View style={styles.actions}>
+              <View style={styles.action}>
+                <Button
+                  label="Snooze 15 min"
+                  variant="secondary"
+                  onPress={() =>
+                    void snoozeOccurrence(next, 15).then(() =>
+                      setNote(`${next.title}: snoozed 15 minutes.`),
+                    )
+                  }
+                />
+              </View>
+              <View style={styles.action}>
+                <Button label="Skip" variant="ghost" onPress={() => void skipOccurrence(next)} />
+              </View>
             </View>
-            <View style={styles.action}>
-              <Button label="Skip" variant="ghost" onPress={() => void skipOccurrence(next)} />
-            </View>
-          </View>
-        </>
-      ) : (
-        <EmptyState
-          illustration="nothing-due"
-          title="Nothing else due today"
-          body="Your schedule is in Tasks. Reminders follow the times you set."
-        />
-      )}
-      {note ? <InlineMessage tone="success" message={note} /> : null}
-    </Card>
+          </Appear>
+        ) : allDone ? (
+          <Appear key="all-done" from="pop" reduceMotion={reduceMotion}>
+            <EmptyState
+              illustration="nothing-due"
+              title="All done for today!"
+              body="Everything due today is finished. Your schedule is in Tasks."
+            />
+          </Appear>
+        ) : (
+          <EmptyState
+            illustration="nothing-due"
+            title="Nothing else due today"
+            body="Your schedule is in Tasks. Reminders follow the times you set."
+          />
+        )}
+        {note ? <InlineMessage tone="success" message={note} /> : null}
+      </Card>
+    </Animated.View>
   );
 
   const airingCard =
@@ -169,35 +298,37 @@ export default function Today() {
       <Card>
         <SectionHeader title="Airing" icon="wind" iconColour={colors.accent.cyan} />
         {airing.map((o) => (
-          <OccurrenceRow key={`${o.choreId}-${o.dueAt.toISOString()}`} occ={o} timeZone={data.tz} />
+          <OccurrenceRow
+            key={keyOf(o)}
+            occ={o}
+            timeZone={data.tz}
+            xp={xpOn ? XP_RULES.task : null}
+          />
         ))}
       </Card>
     ) : null;
 
+  const prepDone = data.prep.items.length - data.prep.unfinished.length;
   const prepCard = showPrep ? (
     <Card testID="today-weekend">
       <SectionHeader
         title="Weekend prep"
         icon="star"
-        detail={`${data.prep.items.length - data.prep.unfinished.length}/${data.prep.items.length}`}
+        detail={`${prepDone}/${data.prep.items.length}`}
       />
-      {data.prep.items.map((item) => {
-        const done = data.prep.done.has(item);
-        return (
-          <Pressable
-            key={item}
-            onPress={() => void toggleWeekendItem(item, now)}
-            accessibilityRole="checkbox"
-            accessibilityState={{ checked: done }}
-            accessibilityLabel={item}
-            style={styles.checkRow}>
-            <View style={[styles.box, done ? styles.boxOn : null]}>
-              {done ? <PixelIcon name="check" size={16} color={colors.text.onAccent} /> : null}
-            </View>
-            <AppText style={[styles.flex, done ? styles.struck : null]}>{item}</AppText>
-          </Pressable>
-        );
-      })}
+      {data.prep.items.map((item) => (
+        <AnimatedCheck
+          key={item}
+          checked={data.prep.done.has(item)}
+          onChange={() => toggleWeekendItem(item, now)}
+          accessibilityLabel={item}
+          colour={colors.accent.peach}
+          xp={xpOn ? XP_RULES.checklistStep : null}>
+          {(checked) => (
+            <AppText style={[styles.flex, checked ? styles.struck : null]}>{item}</AppText>
+          )}
+        </AnimatedCheck>
+      ))}
     </Card>
   ) : null;
 
@@ -213,28 +344,28 @@ export default function Today() {
           No alerts. Alerts come only from counts you recorded and minimums you set.
         </AppText>
       ) : (
-        uniqueAlerts.slice(0, 8).map(({ alert, total }) => (
+        uniqueAlerts.slice(0, 8).map(({ alert, total: t }) => (
           <ListRow
             key={alert.id}
-            title={total!.product.name}
+            title={t!.product.name}
             subtitle={alert.message}
-            leading={<SpriteView product={total!.product} size={40} />}
+            leading={<SpriteView product={t!.product} size={40} />}
             trailing={
               alert.level === 'forecast' ? (
                 <Tag label="Estimate" tone="info" />
               ) : (
-                <StateBadge state={total!.state} compact />
+                <StateBadge state={t!.state} compact />
               )
             }
             onPress={() =>
-              router.push({ pathname: '/item/[id]', params: { id: total!.rows[0]!.item.id } })
+              router.push({ pathname: '/item/[id]', params: { id: t!.rows[0]!.item.id } })
             }
             onLongPress={() => {
-              const { added } = addProductToDefaultList(total!.product.id);
+              const { added } = addProductToDefaultList(t!.product.id);
               setNote(
                 added
-                  ? `${total!.product.name} added to your list.`
-                  : `${total!.product.name} is already on your list.`,
+                  ? `${t!.product.name} added to your list.`
+                  : `${t!.product.name} is already on your list.`,
               );
             }}
             accessibilityHint="Opens the item. Long press adds it to the shopping list."
@@ -244,43 +375,29 @@ export default function Today() {
     </Card>
   );
 
+  const listed = data.today.filter((o) => !o.kind.startsWith('airing'));
   const todayList = (
     <Card>
       <SectionHeader
         title="Today"
         icon="calendar"
         iconColour={colors.accent.lilac}
-        detail={`${data.today.filter((o) => o.status === 'done').length}/${data.today.length} done`}
+        detail={`${doneCount}/${total} done`}
       />
-      {data.today.filter((o) => !o.kind.startsWith('airing')).length === 0 ? (
+      {listed.length === 0 ? (
         <AppText tone="secondary">No other tasks today.</AppText>
       ) : (
-        data.today
-          .filter((o) => !o.kind.startsWith('airing'))
-          .map((o) => (
-            <OccurrenceRow
-              key={`${o.choreId}-${o.dueAt.toISOString()}`}
-              occ={o}
-              timeZone={data.tz}
-            />
-          ))
+        listed.map((o) => (
+          <OccurrenceRow
+            key={keyOf(o)}
+            occ={o}
+            timeZone={data.tz}
+            xp={xpOn ? XP_RULES.task : null}
+          />
+        ))
       )}
     </Card>
   );
-
-  const xpCard = data.xp ? (
-    <View style={styles.xp}>
-      <AppText variant="bodyStrong">{`LV ${data.xp.level}`}</AppText>
-      <View style={styles.flex}>
-        <ProgressBar
-          value={data.xp.intoLevel / 100}
-          label="Level progress"
-          valueText={`${data.xp.intoLevel} of 100 XP`}
-        />
-      </View>
-      <AppText variant="caption" tone="secondary">{`${data.xp.intoLevel}/100 XP`}</AppText>
-    </View>
-  ) : null;
 
   const reminderNudge =
     remindersOn === false ? (
@@ -316,61 +433,88 @@ export default function Today() {
     </Card>
   ) : null;
 
+  const hero = (
+    <TodayHero
+      done={doneCount}
+      total={total}
+      left={left}
+      allDone={allDone}
+      xp={xp}
+      reduceMotion={reduceMotion}
+      compact={width < 360}
+    />
+  );
+
   return (
-    <Screen testID="today-screen">
-      <TabHeader
-        title="Today"
-        subtitle={`${greeting(now.getHours())}${username ? `, ${username}` : ''}.`}
-      />
-      <SyncPill />
-      {xpCard}
-      {recovery}
-      {reminderNudge}
-      {isTabletLayout ? (
-        <View style={styles.columns}>
-          <View style={styles.col}>
+    <View style={styles.root}>
+      <Screen testID="today-screen">
+        <TabHeader
+          title="Today"
+          subtitle={`${greetingFor(now.getHours())}${username ? `, ${username}` : ''}.`}
+        />
+        <SyncPill />
+        {hero}
+        {recovery}
+        {reminderNudge}
+        {isTabletLayout ? (
+          <View style={styles.columns}>
+            <View style={styles.col}>
+              {nextCard}
+              {airingCard}
+              {todayList}
+            </View>
+            <View style={styles.col}>
+              {alertsCard}
+              {prepCard}
+            </View>
+          </View>
+        ) : (
+          <>
             {nextCard}
             {airingCard}
-            {todayList}
-          </View>
-          <View style={styles.col}>
-            {alertsCard}
             {prepCard}
-          </View>
-        </View>
-      ) : (
-        <>
-          {nextCard}
-          {airingCard}
-          {prepCard}
-          {alertsCard}
-          {todayList}
-        </>
-      )}
-      <AppText variant="caption" tone="secondary" center>
-        {`Times in ${data.tz}. Pocket Home shows only what you record.${data.prefs.delivery === 'push' ? ' Reminders are sent by the server.' : ''}`}
-      </AppText>
-    </Screen>
+            {alertsCard}
+            {todayList}
+          </>
+        )}
+        <AppText variant="caption" tone="secondary" center>
+          {`Times in ${data.tz}. Pocket Home shows only what you record.${data.prefs.delivery === 'push' ? ' Reminders are sent by the server.' : ''}${xpOn ? ' XP comes only from things you finished.' : ''}`}
+        </AppText>
+      </Screen>
+      {greeting ? (
+        <DailyGreeting
+          greeting={greetingFor(now.getHours())}
+          username={username}
+          xp={xp}
+          left={left}
+          nextTitles={open.slice(0, 3).map((o) => o.title)}
+          yesterday={greeting.yesterday}
+          reduceMotion={reduceMotion}
+          onDone={() => setShownGreeting(null)}
+        />
+      ) : null}
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: colors.bg.base },
+  next: { gap: space.sm },
+  nextCard: { overflow: 'hidden' },
+  nextTitle: { fontSize: 22, lineHeight: 28, fontWeight: '700' },
+  when: { flexDirection: 'row', alignItems: 'center', gap: space.sm, flexWrap: 'wrap' },
+  flash: {
+    ...FILL,
+    borderRadius: radius.card,
+    borderWidth: 3,
+    borderColor: colors.accent.mint,
+    backgroundColor: 'rgba(111, 227, 196, 0.12)',
+    pointerEvents: 'none',
+  },
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   action: { flexGrow: 1, flexBasis: 120 },
-  checkRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, minHeight: touchTarget },
-  box: {
-    width: 24,
-    height: 24,
-    borderRadius: 4,
-    borderWidth: 2,
-    borderColor: colors.border.control,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  boxOn: { backgroundColor: colors.accent.mint, borderColor: colors.accent.mint },
   struck: { textDecorationLine: 'line-through', opacity: 0.7 },
   flex: { flex: 1 },
-  xp: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   nudge: {
     flexDirection: 'row',
     alignItems: 'center',

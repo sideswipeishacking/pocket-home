@@ -1,0 +1,25 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'expo.modules.pocketvision'
+version = '0.1.0'
+
+android {
+  namespace "expo.modules.pocketvision"
+  defaultConfig {
+    versionCode 1
+    versionName "0.1.0"
+  }
+}
+
+dependencies {
+  // Bundled ML Kit models (not the Google Play services variants): they ship inside the app, so
+  // reading works offline from the first launch and on phones without Play services.
+  // Text recognition adds about 4 MB per ABI; barcode-scanning is the same artifact expo-camera
+  // already uses.
+  implementation "com.google.mlkit:text-recognition:16.0.1"
+  implementation "com.google.mlkit:barcode-scanning:17.3.0"
+  implementation "androidx.exifinterface:exifinterface:1.4.2"
+}

@@ -10,6 +10,7 @@ import {
   receipts,
   shoppingListItems,
   stockItems,
+  type Product,
   type Receipt,
   type ReceiptLine,
   type StockItem,
@@ -18,7 +19,7 @@ import { eventChanges } from '@/features/inventory/repo';
 import { applyDelta } from '@/features/inventory/stock-state';
 import { currentUserId } from '@/lib/user';
 
-import { AUTO_ACCEPT, bestMatch, normalise } from './match';
+import { AUTO_ACCEPT, bestMatch, normalise, type MatchCandidate } from './match';
 import { parseReceiptText } from './parse';
 
 export function queryReceipts(): Receipt[] {
@@ -71,9 +72,29 @@ export function updateReceipt(id: string, values: Partial<Omit<Receipt, 'id' | '
   commit([{ entity: 'receipts', op: 'patch', key: { id }, values }]);
 }
 
-/** Text the user's own past confirmed receipts mapped to a product. */
+/** A product as a match candidate: its names plus the receipt spellings learned for it. */
+function candidateFor(p: Product): MatchCandidate {
+  return {
+    id: p.id,
+    name: p.name,
+    brand: p.brand,
+    aliases: [...(p.receipt_names ?? []), ...(p.full_name ? [p.full_name] : [])],
+  };
+}
+
+/** Upper-case, single-spaced receipt spelling, as stored in products.receipt_names. */
+export function receiptName(rawText: string): string {
+  return (rawText.split('\n')[0] ?? '').replace(/\s+/g, ' ').trim().toUpperCase();
+}
+
+const MAX_RECEIPT_NAMES = 12;
+
+/** Text the user's own past confirmed receipts (and products' learned names) mapped to a product. */
 function learnedMatches(): Map<string, string> {
   const map = new Map<string, string>();
+  for (const p of getDb().select().from(products).all()) {
+    for (const name of p.receipt_names ?? []) map.set(normalise(name), p.id);
+  }
   const rows = getDb()
     .select({ line: receiptLines, receipt: receipts })
     .from(receiptLines)
@@ -90,15 +111,13 @@ function learnedMatches(): Map<string, string> {
 export function applyReceiptText(
   receiptId: string,
   text: string,
-): { lines: number; skipped: string[] } {
+): { lines: number; skipped: string[]; balanced: boolean | null; flagged: number } {
   const receipt = queryReceipt(receiptId);
-  if (!receipt || receipt.parse_state === 'confirmed') return { lines: 0, skipped: [] };
+  if (!receipt || receipt.parse_state === 'confirmed') {
+    return { lines: 0, skipped: [], balanced: null, flagged: 0 };
+  }
   const parsed = parseReceiptText(text);
-  const candidates = getDb()
-    .select()
-    .from(products)
-    .all()
-    .map((p) => ({ id: p.id, name: p.name, brand: p.brand }));
+  const candidates = getDb().select().from(products).all().map(candidateFor);
   const learned = learnedMatches();
   const userId = currentUserId();
   const changes: Change[] = queryLines(receiptId).map((l) => ({
@@ -124,7 +143,11 @@ export function applyReceiptText(
         unit_price_cents: line.unitPriceCents,
         line_total_cents: line.totalCents,
         confidence: match?.confidence ?? null,
-        needs_review: line.kind === 'item' ? !(match && match.confidence >= AUTO_ACCEPT) : false,
+        // The parser flags lines it isn't sure of (quantity mismatch, unclear name); those are
+        // checked even when the product match itself is confident.
+        needs_review:
+          line.needsReview ||
+          (line.kind === 'item' ? !(match && match.confidence >= AUTO_ACCEPT) : false),
         sort_order: index,
         location_id: null,
       },
@@ -144,7 +167,12 @@ export function applyReceiptText(
     },
   });
   commit(changes);
-  return { lines: parsed.lines.length, skipped: parsed.skipped };
+  return {
+    lines: parsed.lines.length,
+    skipped: parsed.skipped,
+    balanced: parsed.balanced,
+    flagged: parsed.lines.filter((l) => l.needsReview).length,
+  };
 }
 
 export function addManualLine(
@@ -154,11 +182,7 @@ export function addManualLine(
   totalCents: number,
 ) {
   const lines = queryLines(receiptId);
-  const candidates = getDb()
-    .select()
-    .from(products)
-    .all()
-    .map((p) => ({ id: p.id, name: p.name, brand: p.brand }));
+  const candidates = getDb().select().from(products).all().map(candidateFor);
   const match = bestMatch(name, candidates, learnedMatches());
   // The total follows the typed lines until the user sets a different one (a coupon, a rounding):
   // without it the receipt cannot be confirmed, and one typed line should be enough.
@@ -297,6 +321,30 @@ export function confirmReceipt(
       }
     }
   }
+  // Remember each confirmed line's receipt spelling on its product, so the next receipt from any
+  // device matches it straight away.
+  const learnedNames = new Map<string, Set<string>>();
+  for (const line of lines) {
+    if (!line.product_id || line.needs_review) continue;
+    const name = receiptName(line.raw_text);
+    if (name.length < 2) continue;
+    const set = learnedNames.get(line.product_id) ?? new Set<string>();
+    set.add(name);
+    learnedNames.set(line.product_id, set);
+  }
+  learnedNames.forEach((names, productId) => {
+    const product = db.select().from(products).where(eq(products.id, productId)).get();
+    if (!product) return;
+    const current = product.receipt_names ?? [];
+    const next = [...new Set([...current, ...names])].slice(-MAX_RECEIPT_NAMES);
+    if (next.length !== current.length || next.some((n, i) => n !== current[i]))
+      changes.push({
+        entity: 'products',
+        op: 'patch',
+        key: { id: productId },
+        values: { receipt_names: next },
+      });
+  });
   changes.push({
     entity: 'receipts',
     op: 'patch',

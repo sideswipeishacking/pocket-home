@@ -35,10 +35,11 @@ export const defaultPrefs = (userId: string): NotificationPrefs => ({
 export const defaultSettings = (userId: string): HouseholdSettings => ({
   user_id: userId,
   travel_offset_minutes: 60,
-  xp_enabled: false,
+  xp_enabled: true,
   reduce_motion: 'system',
   updated_at: new Date(0).toISOString(),
   time_zone: null,
+  nutrition_targets: null,
 });
 
 export function readPrefs(userId: string): NotificationPrefs {

@@ -57,6 +57,40 @@ adb reverse tcp:8081 tcp:8081
 adb reverse tcp:54321 tcp:54321
 ```
 
+`llama.rn` (the optional on-device AI for reading labels) downloads about 465 MB of native files
+on every `npm install`. Set `RNLLAMA_SKIP_POSTINSTALL=1` first when you don't need it, for example
+for web or unit tests. EAS builds download it.
+
+### Web preview
+
+`npm start`, then press `w`. Open `http://localhost:8081/today` rather than the bare root: the
+local database on the web needs the cross-origin headers that `metro.config.js` adds, and the dev
+server does not send them for `/`. Only one tab can have the web database open at a time. Camera
+features (barcodes, label and receipt photos read on the phone) need a native build.
+
+### Demo account and test pictures
+
+`scripts/demo/seed-demo.mjs` creates a demo account filled with clearly labelled demo products
+(brand "Pixelhof"), stock, a week of meals, two demo receipts and a shopping list:
+
+```powershell
+node scripts/demo/seed-demo.mjs --target local --username demo_tester --password-file <file>
+```
+
+`--target remote` uses `SUPABASE_URL` and `SUPABASE_SECRET_KEY` from the environment; `--reset`
+deletes and recreates the account. The password is read from a file so it never appears in the
+shell history. `test-kit/` holds the matching pictures (made by `scripts/demo/make_images.py`):
+barcodes for the demo products, front and back photos of a product to add, and a demo receipt.
+All of them say DEMO on them.
+
+### Reading photos on the phone
+
+Label and receipt photos are read on the phone, never uploaded for reading
+(`docs/decisions/0004-on-device-recognition.md`): Apple Vision on iOS and ML Kit on Android,
+through the local module `modules/pocket-vision`. When text is missing, an optional small vision
+model (`llama.rn`, downloaded in Settings › Photo reading) can fill gaps. Barcodes are looked up
+on Open Food Facts, which receives only the barcode number.
+
 ## Environment variables
 
 ### App (`.env`, and EAS environments for builds)
@@ -117,8 +151,9 @@ through `stock_events`.
   (`2f3216aa`) ran out of memory while compiling Skia for all four CPU types. The fix below (fewer
   CPU types per profile, swap on the builder) is checked locally but has not had a cloud build yet.
 - **Supabase**: hosted project `pocket-home` (ref `endcbysjvmrmfcylykjg`, region
-  eu-central-1) in the SNAP Studios LLC organisation. Steps 1-5 below are done: 5 migrations
-  applied, 4 functions deployed, function secrets and both Vault secrets set, the
+  eu-central-1) in the SNAP Studios LLC organisation. Steps 1-5 below are done: 6 migrations
+  applied (the food log and room art one on 2026-12-17), 4 functions deployed (`send-reminders`
+  still runs the version without the work-hours hold), function secrets and both Vault secrets set, the
   `pocket-home-send-reminders` cron job active, and the auth settings pushed from
   `supabase/config.jsonc` with `npx supabase config push`. Still open: custom SMTP (step 6) and
   closing sign-ups once your account exists (step 7). `POCKETHOME_SIGNUPS_OPEN` is `true` now.

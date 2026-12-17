@@ -24,12 +24,14 @@ export type Rule =
 
 export type ScheduleContext = {
   timeZone: string;
-  timetable: { weekday: number; finish_time: string }[];
+  /** Work times per ISO weekday (stored in school_timetable: the schedule began as school times). */
+  timetable: { weekday: number; finish_time: string; start_time?: string | null }[];
   exceptions: {
     starts_on: string;
     ends_on: string;
     kind: 'holiday' | 'override';
     finish_time: string | null;
+    start_time?: string | null;
   }[];
   travelOffsetMinutes: number;
   wake: { weekday: string; weekend: string };
@@ -187,18 +189,64 @@ const DAY_NAMES = [
 export const dayName = (weekday: number) => DAY_NAMES[weekday] ?? '';
 const ORDINALS = ['', 'first', 'second', 'third', 'fourth', 'fifth'];
 
-/** School finish time on a date, after holidays and overrides; null when there is no school. */
+/** Start assumed for work days saved before work times had a start (shown as such in Settings). */
+export const DEFAULT_WORK_START = '08:00';
+
+export type WorkHours = {
+  start: string;
+  finish: string;
+  why: 'work times' | 'changed hours';
+  /** True when no start was saved and DEFAULT_WORK_START is used. */
+  startAssumed: boolean;
+};
+
+/** Work hours on a date, after days off and changed hours; null when it isn't a work day. */
+export function workHours(date: string, ctx: ScheduleContext): WorkHours | null {
+  const covering = ctx.exceptions.filter((e) => e.starts_on <= date && e.ends_on >= date);
+  if (covering.some((e) => e.kind === 'holiday')) return null;
+  const row = ctx.timetable.find((t) => t.weekday === isoWeekday(date));
+  const override = covering.find((e) => e.kind === 'override' && e.finish_time);
+  const finish = override?.finish_time ?? row?.finish_time;
+  if (!finish) return null;
+  const start = override?.start_time ?? row?.start_time ?? null;
+  return {
+    start: start ? hhmm(start) : DEFAULT_WORK_START,
+    finish: hhmm(finish),
+    why: override ? 'changed hours' : 'work times',
+    startAssumed: !start,
+  };
+}
+
+/** Work finish time on a date; null when it isn't a work day. */
 export function schoolFinish(
   date: string,
   ctx: ScheduleContext,
 ): { time: string; why: string } | null {
-  const covering = ctx.exceptions.filter((e) => e.starts_on <= date && e.ends_on >= date);
-  if (covering.some((e) => e.kind === 'holiday')) return null;
-  const override = covering.find((e) => e.kind === 'override' && e.finish_time);
-  if (override?.finish_time)
-    return { time: hhmm(override.finish_time), why: 'changed finish time' };
-  const row = ctx.timetable.find((t) => t.weekday === isoWeekday(date));
-  return row ? { time: hhmm(row.finish_time), why: 'timetable' } : null;
+  const hours = workHours(date, ctx);
+  return hours ? { time: hours.finish, why: hours.why } : null;
+}
+
+/** The work hours an instant falls in (local time, start inclusive, finish exclusive), if any. */
+export function duringWork(at: Date, ctx: ScheduleContext): (WorkHours & { date: string }) | null {
+  const date = localDate(at, ctx.timeZone);
+  const hours = workHours(date, ctx);
+  if (!hours) return null;
+  const start = minutesOf(hours.start);
+  const finish = minutesOf(hours.finish);
+  if (start >= finish) return null;
+  const m = minutesOf(localTime(at, ctx.timeZone));
+  return m >= start && m < finish ? { ...hours, date } : null;
+}
+
+/**
+ * Nothing is planned or sent during work: an instant inside work hours moves to when you are
+ * home (finish + travel time). Anything else is returned unchanged.
+ */
+export function afterWork(at: Date, ctx: ScheduleContext): { at: Date; finish: string } | null {
+  const work = duringWork(at, ctx);
+  if (!work) return null;
+  const home = timeFromMinutes(minutesOf(work.finish) + ctx.travelOffsetMinutes);
+  return { at: atLocal(work.date, home, ctx.timeZone), finish: work.finish };
 }
 
 function occurrenceOn(
@@ -215,11 +263,16 @@ function occurrenceOn(
     date,
     windowMinutes: chore.window_minutes,
   };
-  const at = (time: string, reason: string): Occurrence => ({
-    ...base,
-    dueAt: atLocal(date, time, ctx.timeZone),
-    reason,
-  });
+  const at = (time: string, reason: string): Occurrence => {
+    const dueAt = atLocal(date, time, ctx.timeZone);
+    const moved = rule.type === 'school' ? null : afterWork(dueAt, ctx);
+    if (!moved) return { ...base, dueAt, reason };
+    return {
+      ...base,
+      dueAt: moved.at,
+      reason: `${reason}, moved after work (ends ${moved.finish} + ${ctx.travelOffsetMinutes} min travel)`,
+    };
+  };
 
   switch (rule.type) {
     case 'weekdays': {
@@ -242,7 +295,7 @@ function occurrenceOn(
       return [
         at(
           time,
-          `School ends ${finish.time} (${finish.why}) + ${ctx.travelOffsetMinutes} min travel`,
+          `Work ends ${finish.time} (${finish.why}) + ${ctx.travelOffsetMinutes} min travel`,
         ),
       ];
     }
@@ -362,7 +415,7 @@ export function describeRule(
       return `${days} at ${hhmm(rule.time)}${rule.respectWake ? ' (or your wake time if later)' : ''}`;
     }
     case 'school':
-      return `School days: finish time + ${ctx?.travelOffsetMinutes ?? 60} min travel`;
+      return `Work days: finish time + ${ctx?.travelOffsetMinutes ?? 60} min travel`;
     case 'every_n_weeks':
       return `Every ${rule.weeks === 1 ? '' : rule.weeks === 2 ? 'second ' : `${rule.weeks}th `}${dayName(rule.weekday)} at ${hhmm(rule.time)}`;
     case 'nth_weekday':

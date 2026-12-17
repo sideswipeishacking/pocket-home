@@ -22,12 +22,13 @@ import {
   deleteWasteType,
   queryWaste,
 } from '@/features/chores/repo';
-import { dayName } from '@/features/chores/rules';
+import { DEFAULT_WORK_START, dayName } from '@/features/chores/rules';
 import { readPrefs, readScheduleContext, readSettings } from '@/features/household/context';
 import {
   addException,
+  clearWorkDay,
   deleteException,
-  setFinishTime,
+  setWorkHours,
   updatePrefs,
   updateSettings,
 } from '@/features/household/repo';
@@ -61,6 +62,7 @@ export default function ScheduleSettings() {
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [kind, setKind] = useState<'holiday' | 'override'>('holiday');
+  const [overrideStart, setOverrideStart] = useState(DEFAULT_WORK_START);
   const [overrideTime, setOverrideTime] = useState('12:00');
   const [note, setNote] = useState('');
   const [exceptionError, setExceptionError] = useState<string | null>(null);
@@ -68,8 +70,7 @@ export default function ScheduleSettings() {
   const [dates, setDates] = useState<Record<string, string>>({});
   const [dateError, setDateError] = useState<string | null>(null);
 
-  const finish = (weekday: number) =>
-    data.ctx.timetable.find((t) => t.weekday === weekday)?.finish_time ?? '';
+  const workDay = (weekday: number) => data.ctx.timetable.find((t) => t.weekday === weekday);
   const today = new Date().toISOString().slice(0, 10);
 
   return (
@@ -98,19 +99,67 @@ export default function ScheduleSettings() {
       </Card>
 
       <Card>
-        <SectionHeader title="School timetable" icon="calendar" iconColour={colors.accent.lilac} />
+        <SectionHeader title="Work times" icon="calendar" iconColour={colors.accent.lilac} />
         <AppText variant="caption" tone="secondary">
-          After-school airing = finish time + travel time. Leave a day empty for no school.
+          Nothing is scheduled or sent while you work: a reminder that would fall inside these hours
+          moves to finish time + travel time. After-work airing uses the same times.
         </AppText>
-        {[1, 2, 3, 4, 5].map((d) => (
-          <TimeInput
-            key={d}
-            label={`${dayName(d)} finish`}
-            value={finish(d)}
-            onCommit={(t) => setFinishTime(d, `${t}:00`)}
-            testID={`finish-${d}`}
-          />
-        ))}
+        {[1, 2, 3, 4, 5, 6, 7].map((d) => {
+          const row = workDay(d);
+          if (!row) {
+            return (
+              <ListRow
+                key={d}
+                title={dayName(d)}
+                subtitle="No work"
+                trailing={
+                  <Button
+                    label="Add hours"
+                    variant="ghost"
+                    fullWidth={false}
+                    onPress={() => setWorkHours(d, `${DEFAULT_WORK_START}:00`, '16:30:00')}
+                    testID={`work-add-${d}`}
+                  />
+                }
+                chevron={false}
+              />
+            );
+          }
+          const start = row.start_time ?? `${DEFAULT_WORK_START}:00`;
+          return (
+            <View key={d} style={styles.workDay}>
+              <View style={styles.row}>
+                <AppText variant="bodyStrong" style={styles.flex}>
+                  {dayName(d)}
+                </AppText>
+                <IconButton
+                  icon="close"
+                  accessibilityLabel={`No work on ${dayName(d)}`}
+                  onPress={() => clearWorkDay(d)}
+                />
+              </View>
+              <View style={styles.pair}>
+                <View style={styles.flex}>
+                  <TimeInput
+                    label="Start"
+                    value={start}
+                    hint={row.start_time ? undefined : 'Assumed, not set yet'}
+                    onCommit={(t) => setWorkHours(d, `${t}:00`, row.finish_time)}
+                    testID={`start-${d}`}
+                  />
+                </View>
+                <View style={styles.flex}>
+                  <TimeInput
+                    label="Finish"
+                    value={row.finish_time}
+                    onCommit={(t) => setWorkHours(d, start, `${t}:00`)}
+                    testID={`finish-${d}`}
+                  />
+                </View>
+              </View>
+            </View>
+          );
+        })}
         <Stepper
           label="Travel time (minutes)"
           value={data.settings.travel_offset_minutes}
@@ -122,7 +171,7 @@ export default function ScheduleSettings() {
       </Card>
 
       <Card>
-        <SectionHeader title="Holidays and changed days" icon="star" />
+        <SectionHeader title="Days off and changed hours" icon="star" />
         {data.ctx.exceptions.length === 0 ? <AppText tone="secondary">None.</AppText> : null}
         {data.ctx.exceptions
           .slice()
@@ -133,7 +182,7 @@ export default function ScheduleSettings() {
               <ListRow
                 key={`${e.starts_on}-${e.ends_on}-${e.kind}`}
                 title={`${e.starts_on}${e.ends_on !== e.starts_on ? ` – ${e.ends_on}` : ''}`}
-                subtitle={`${e.kind === 'holiday' ? 'No school' : `School ends ${e.finish_time?.slice(0, 5)}`}${full.note ? ` · ${full.note}` : ''}`}
+                subtitle={`${e.kind === 'holiday' ? 'Day off' : `Work ${e.start_time ? `${e.start_time.slice(0, 5)}–` : 'until '}${e.finish_time?.slice(0, 5)}`}${full.note ? ` · ${full.note}` : ''}`}
                 trailing={
                   full.id ? (
                     <IconButton
@@ -150,8 +199,8 @@ export default function ScheduleSettings() {
         <Segmented
           label="Kind"
           options={[
-            { value: 'holiday', label: 'Holiday' },
-            { value: 'override', label: 'Different time' },
+            { value: 'holiday', label: 'Day off' },
+            { value: 'override', label: 'Different hours' },
           ]}
           value={kind}
           onChange={setKind}
@@ -178,14 +227,21 @@ export default function ScheduleSettings() {
           </View>
         </View>
         {kind === 'override' ? (
-          <TimeInput label="School ends at" value={overrideTime} onCommit={setOverrideTime} />
+          <View style={styles.pair}>
+            <View style={styles.flex}>
+              <TimeInput label="Work starts" value={overrideStart} onCommit={setOverrideStart} />
+            </View>
+            <View style={styles.flex}>
+              <TimeInput label="Work ends" value={overrideTime} onCommit={setOverrideTime} />
+            </View>
+          </View>
         ) : null}
         <TextField
           label="Note"
           optional
           value={note}
           onChangeText={setNote}
-          placeholder="Winter break"
+          placeholder="Holiday"
         />
         {exceptionError ? <AppText tone="danger">{exceptionError}</AppText> : null}
         <Button
@@ -204,6 +260,7 @@ export default function ScheduleSettings() {
               kind,
               kind === 'override' ? `${overrideTime}:00` : null,
               note.trim() || null,
+              kind === 'override' ? `${overrideStart}:00` : null,
             );
             setFrom('');
             setTo('');
@@ -320,6 +377,12 @@ const styles = StyleSheet.create({
   pair: { flexDirection: 'row', gap: space.md },
   flex: { flex: 1 },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  workDay: {
+    gap: space.xs,
+    paddingBottom: space.sm,
+    borderBottomWidth: 1,
+    borderBottomColor: colors.border.subtle,
+  },
   waste: {
     gap: space.sm,
     paddingBottom: space.md,

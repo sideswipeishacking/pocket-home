@@ -34,7 +34,40 @@ export const products = sqliteTable('products', {
   needs_review: bool('needs_review').notNull().default(false),
   label_image_path: text('label_image_path'),
   unit: text('unit'),
+  /** Full name as printed on the pack, with brand and variant ("name" is the short name). */
+  full_name: text('full_name'),
+  /** Receipt spellings learned for this product ("MILS.VOLLM.3,5% 1L"), normalised upper case. */
+  receipt_names: json<string[]>('receipt_names').notNull().default([]),
+  /** Net quantity of one pack, e.g. 500 with net_unit 'g'. */
+  net_quantity: real('net_quantity'),
+  net_unit: text('net_unit').$type<NetUnit>(),
+  /** Nutrition per 100 g (or 100 ml for liquids), as printed on the pack. */
+  nutrition: json<Nutrition>('nutrition'),
+  ingredients: text('ingredients'),
+  allergens: json<string[]>('allergens').notNull().default([]),
+  nutri_score: text('nutri_score'),
+  front_image_path: text('front_image_path'),
+  back_image_path: text('back_image_path'),
+  /** Where the details came from: 'off' (Open Food Facts), 'photo', 'manual', 'demo'. */
+  info_source: text('info_source'),
+  /** One serving in net_unit, when the pack states it. */
+  serving_size: real('serving_size'),
 });
+
+export type NetUnit = 'g' | 'ml' | 'pcs';
+
+/** EU nutrition declaration, per 100 g or 100 ml. Missing values are left out, never guessed. */
+export type Nutrition = {
+  energy_kcal?: number;
+  energy_kj?: number;
+  fat?: number;
+  saturated_fat?: number;
+  carbs?: number;
+  sugars?: number;
+  fiber?: number;
+  protein?: number;
+  salt?: number;
+};
 
 export type StockState = 'in_stock' | 'low' | 'out' | 'unknown';
 
@@ -190,6 +223,8 @@ export const householdSettings = sqliteTable('household_settings', {
   reduce_motion: text('reduce_motion').$type<'system' | 'always' | 'never'>().notNull(),
   updated_at: text('updated_at').notNull(),
   time_zone: text('time_zone'),
+  /** Optional daily nutrition targets for the overview rings. */
+  nutrition_targets: json<Nutrition>('nutrition_targets'),
 });
 
 export const schoolTimetable = sqliteTable(
@@ -198,6 +233,8 @@ export const schoolTimetable = sqliteTable(
     user_id: text('user_id').notNull(),
     weekday: integer('weekday').notNull(),
     finish_time: text('finish_time').notNull(),
+    /** Work start; null on rows saved before work times had a start. */
+    start_time: text('start_time'),
   },
   (t) => [primaryKey({ columns: [t.user_id, t.weekday] })],
 );
@@ -210,6 +247,50 @@ export const schoolExceptions = sqliteTable('school_exceptions', {
   kind: text('kind').$type<'holiday' | 'override'>().notNull(),
   finish_time: text('finish_time'),
   note: text('note'),
+  start_time: text('start_time'),
+});
+
+export type MealType = 'breakfast' | 'lunch' | 'dinner' | 'snack' | 'other';
+
+/** A meal: a group of food log entries eaten together. */
+export const meals = sqliteTable('meals', {
+  id: text('id').primaryKey(),
+  user_id: text('user_id').notNull(),
+  title: text('title').notNull(),
+  meal_type: text('meal_type').$type<MealType>().notNull(),
+  eaten_at: text('eaten_at').notNull(),
+  note: text('note'),
+  created_at: text('created_at').notNull(),
+});
+
+/**
+ * Something eaten or used up, with the nutrition of that amount fixed at the time it was logged
+ * (so later edits to the product don't rewrite history).
+ */
+export const foodLogs = sqliteTable('food_logs', {
+  id: text('id').primaryKey(),
+  user_id: text('user_id').notNull(),
+  product_id: text('product_id'),
+  meal_id: text('meal_id'),
+  stock_item_id: text('stock_item_id'),
+  title: text('title').notNull(),
+  amount: real('amount').notNull(),
+  /** 'g' | 'ml' | 'pcs' | 'pack' */
+  unit: text('unit').notNull(),
+  /** The amount in grams or millilitres, when known; nutrition is per 100 of these. */
+  grams: real('grams'),
+  nutrition: json<Nutrition>('nutrition'),
+  eaten_at: text('eaten_at').notNull(),
+  created_at: text('created_at').notNull(),
+});
+
+/** Custom pixel art for a room or cupboard (photo pixelation and/or furniture stamps). */
+export const locationArt = sqliteTable('location_art', {
+  id: text('id').primaryKey(),
+  user_id: text('user_id').notNull(),
+  location_id: text('location_id').notNull(),
+  art: json<Record<string, unknown>>('art').notNull(),
+  updated_at: text('updated_at').notNull(),
 });
 
 export const budgets = sqliteTable('budgets', {
@@ -272,6 +353,9 @@ export const syncedTables = {
   school_exceptions: schoolExceptions,
   budgets,
   stock_alerts: stockAlerts,
+  meals,
+  food_logs: foodLogs,
+  location_art: locationArt,
 } as const;
 
 export type SyncedEntity = keyof typeof syncedTables;
@@ -294,3 +378,6 @@ export type SchoolTimetableRow = typeof schoolTimetable.$inferSelect;
 export type SchoolException = typeof schoolExceptions.$inferSelect;
 export type Budget = typeof budgets.$inferSelect;
 export type StockAlert = typeof stockAlerts.$inferSelect;
+export type Meal = typeof meals.$inferSelect;
+export type FoodLog = typeof foodLogs.$inferSelect;
+export type LocationArt = typeof locationArt.$inferSelect;

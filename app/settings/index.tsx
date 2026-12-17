@@ -17,6 +17,7 @@ const pages: {
     | '/settings/locations'
     | '/settings/appearance'
     | '/settings/data'
+    | '/settings/reading'
     | '/tasks';
   title: string;
   subtitle: string;
@@ -33,7 +34,7 @@ const pages: {
   {
     href: '/settings/schedule',
     title: 'Schedule',
-    subtitle: 'Wake times, school timetable, holidays, bins',
+    subtitle: 'Wake times, work times, days off, bins',
     icon: 'calendar',
     colour: colors.accent.lilac,
   },
@@ -50,6 +51,13 @@ const pages: {
     subtitle: 'Rooms, cupboards and shelves',
     icon: 'map',
     colour: colors.accent.cyan,
+  },
+  {
+    href: '/settings/reading',
+    title: 'Photo reading',
+    subtitle: 'Text reader and optional on-device AI',
+    icon: 'scan',
+    colour: colors.accent.lilac,
   },
   {
     href: '/settings/appearance',

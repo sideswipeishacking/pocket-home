@@ -7,7 +7,7 @@ import { router, type Href } from 'expo-router';
 import { useEffect, useSyncExternalStore } from 'react';
 import { Platform } from 'react-native';
 
-import { getSqlite } from '@/db/client';
+import { getSqlite, prepareDatabase } from '@/db/client';
 import { bindLocalDataTo, startSync, writeMeta } from '@/db/sync';
 import { useAuthStore } from '@/features/auth/session-store';
 import { handleNotificationResponse } from '@/features/notifications/actions';
@@ -42,11 +42,18 @@ export function useAppData(): { ready: boolean } {
 
   useEffect(() => {
     if (!userId) return;
-    bind(userId);
-    const stopSync = startSync();
-    const stopRefresh = startRefreshLoop();
-    void setupNotifications();
+    let live = true;
+    let stopSync = () => {};
+    let stopRefresh = () => {};
+    void prepareDatabase().then(() => {
+      if (!live) return;
+      bind(userId);
+      stopSync = startSync();
+      stopRefresh = startRefreshLoop();
+      void setupNotifications();
+    });
     return () => {
+      live = false;
       stopSync();
       stopRefresh();
       bind(null);
@@ -57,15 +64,17 @@ export function useAppData(): { ready: boolean } {
   // reminding, and widgets stop showing household data.
   useEffect(() => {
     if (status !== 'signedOut') return;
-    try {
-      getSqlite();
-      writeMeta('signed_in', '0');
-    } catch {
-      return;
-    }
-    if (Platform.OS !== 'web')
-      void Notifications.cancelAllScheduledNotificationsAsync().catch(() => undefined);
-    void updateWidgets();
+    void prepareDatabase().then(() => {
+      try {
+        getSqlite();
+        writeMeta('signed_in', '0');
+      } catch {
+        return;
+      }
+      if (Platform.OS !== 'web')
+        void Notifications.cancelAllScheduledNotificationsAsync().catch(() => undefined);
+      void updateWidgets();
+    });
   }, [status]);
 
   useEffect(() => {

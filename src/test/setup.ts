@@ -25,3 +25,13 @@ jest.mock(
   'react-native-safe-area-context',
   () => jest.requireActual('react-native-safe-area-context/jest/mock').default,
 );
+
+// Reanimated and its worklets runtime need the native side; both ship Jest mocks. Under
+// jest-expo's native platform Reanimated loads its native initializer, which hands a CSS event
+// handler to the JS fallback module that has none: that one call is made a no-op.
+jest.mock('react-native-worklets', () => jest.requireActual('react-native-worklets/src/mock'));
+jest.mock('react-native-reanimated/src/css/native/proxy', () => ({
+  ...jest.requireActual('react-native-reanimated/src/css/native/proxy'),
+  setCSSEventHandler: () => undefined,
+}));
+jest.mock('react-native-reanimated', () => jest.requireActual('react-native-reanimated/mock'));

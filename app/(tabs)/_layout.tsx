@@ -33,6 +33,7 @@ export default function TabsLayout() {
       }}>
       <Tabs.Screen name="today" options={{ title: 'Today' }} />
       <Tabs.Screen name="home" options={{ title: 'Home' }} />
+      <Tabs.Screen name="food" options={{ title: 'Food' }} />
       <Tabs.Screen name="shop" options={{ title: 'Shop' }} />
       <Tabs.Screen name="money" options={{ title: 'Money' }} />
     </Tabs>

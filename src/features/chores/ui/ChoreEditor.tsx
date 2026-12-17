@@ -96,9 +96,7 @@ export function ChoreEditor({ chore, onClose }: { chore: Chore | null; onClose: 
         </>
       ) : null}
       {rule?.type === 'school' ? (
-        <AppText tone="secondary">
-          Times come from the school timetable in Settings › Schedule.
-        </AppText>
+        <AppText tone="secondary">Times come from your work times in Settings › Schedule.</AppText>
       ) : null}
       {rule?.type === 'every_n_weeks' ? (
         <>

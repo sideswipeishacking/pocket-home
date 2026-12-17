@@ -13,6 +13,8 @@ import {
   type ChoreOccurrence,
 } from '@/db/schema';
 import { readChores, readPrefs, readScheduleContext } from '@/features/household/context';
+import { readXp } from '@/features/rewards/history';
+import type { XpSummary } from '@/features/rewards/xp';
 import { currentUserId } from '@/lib/user';
 
 import { addDays, localDate, scheduleBetween, type Occurrence, type Rule } from './rules';
@@ -110,13 +112,38 @@ export const skipOccurrence = (occ: Pick<Occurrence, 'choreId' | 'dueAt'>) =>
 export const snoozeOccurrence = (occ: Pick<Occurrence, 'choreId' | 'dueAt'>, minutes = 15) =>
   upsertRecord(occ, { snoozed_until: new Date(Date.now() + minutes * 60_000).toISOString() });
 
+/**
+ * completed_at after a checklist tick. Ticking every step completes the task; un-ticking a step
+ * reopens it only if the steps were what completed it. A task finished with "Done" stays done
+ * while its steps are ticked or unticked (it used to reopen, taking its XP back).
+ */
+export function checklistCompletedAt(
+  items: readonly string[],
+  before: ReadonlySet<string>,
+  after: ReadonlySet<string>,
+  completedAt: string | null,
+  now: string,
+): string | null {
+  const all = (set: ReadonlySet<string>) => items.length > 0 && items.every((i) => set.has(i));
+  if (all(after)) return completedAt ?? now;
+  return all(before) ? null : completedAt;
+}
+
 export async function toggleChecklistItem(occ: ScheduledItem, item: string): Promise<void> {
-  const done = new Set(occ.record?.checklist_done ?? []);
+  const before = new Set(occ.record?.checklist_done ?? []);
+  const done = new Set(before);
   if (done.has(item)) done.delete(item);
   else done.add(item);
-  const list = [...done];
-  const allDone = occ.checklist.length > 0 && occ.checklist.every((c) => done.has(c));
-  await upsertRecord(occ, { checklist_done: list, completed_at: allDone ? nowIso() : null });
+  await upsertRecord(occ, {
+    checklist_done: [...done],
+    completed_at: checklistCompletedAt(
+      occ.checklist,
+      before,
+      done,
+      occ.record?.completed_at ?? null,
+      nowIso(),
+    ),
+  });
 }
 
 export function queryHistory(limit = 60) {
@@ -137,15 +164,12 @@ export function queryHistory(limit = 60) {
     .map((r) => ({ ...r, title: names.get(r.chore_id) ?? 'Removed task' }));
 }
 
-/** XP is optional and derived only from what was actually done. */
-export function xpFromHistory(): { xp: number; level: number; intoLevel: number } {
-  const done = getDb()
-    .select()
-    .from(choreOccurrences)
-    .where(isNotNull(choreOccurrences.completed_at))
-    .all().length;
-  const xp = done * 10;
-  return { xp, level: Math.floor(xp / 100) + 1, intoLevel: xp % 100 };
+/**
+ * XP is derived only from what was actually done (tasks, weekend prep, meals, food, receipts,
+ * products). The rules and the level curve live in features/rewards/xp.ts.
+ */
+export function xpFromHistory(): XpSummary {
+  return readXp();
 }
 
 /**
@@ -195,10 +219,15 @@ export async function toggleWeekendItem(item: string, now = new Date()): Promise
   const done = new Set(prep.done);
   if (done.has(item)) done.delete(item);
   else done.add(item);
-  const allDone = prep.items.every((i) => done.has(i));
   await upsertRecord(prep.preview, {
     checklist_done: [...done],
-    completed_at: allDone ? nowIso() : null,
+    completed_at: checklistCompletedAt(
+      prep.items,
+      prep.done,
+      done,
+      prep.preview.record?.completed_at ?? null,
+      nowIso(),
+    ),
   });
 }
 

@@ -96,3 +96,26 @@ export async function uploadPendingLabels(paths: string[]): Promise<void> {
     writeMeta('uploaded_labels', JSON.stringify([...done]));
   }
 }
+
+/**
+ * Something to show for a product picture: a link as is, our own photo from this phone, or a
+ * short-lived signed link when it was taken on another device (null while offline).
+ */
+export function localProductImage(path: string | null | undefined): string | null {
+  if (!path) return null;
+  if (/^(https?|file):/.test(path)) return path;
+  const id = path
+    .split('/')
+    .pop()
+    ?.replace(/\.jpg$/, '');
+  if (!id) return null;
+  const file = localLabelFile(id);
+  return file.exists ? file.uri : null;
+}
+
+export async function productImageUri(path: string | null | undefined): Promise<string | null> {
+  const local = localProductImage(path);
+  if (local || !path || !supabase) return local;
+  const { data } = await supabase.storage.from('labels').createSignedUrl(path, 600);
+  return data?.signedUrl ?? null;
+}

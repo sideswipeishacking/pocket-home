@@ -8,6 +8,7 @@ import { StyleSheet } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
+import { FxLayer } from '@/components/fx';
 import { SetupRequired } from '@/components/SetupRequired';
 import { useAppData } from '@/features/app/useAppData';
 import { startAuthListener, useAuthStore } from '@/features/auth/session-store';
@@ -26,6 +27,17 @@ const stackHeader = {
   headerShadowVisible: false,
   headerBackButtonDisplayMode: 'minimal',
 } as const;
+
+const settingsScreens = [
+  ['settings/index', 'Settings'],
+  ['settings/recovery-email', 'Recovery email'],
+  ['settings/schedule', 'Schedule'],
+  ['settings/alerts', 'Reminders & alerts'],
+  ['settings/locations', 'Places'],
+  ['settings/appearance', 'Appearance'],
+  ['settings/data', 'Data & sync'],
+  ['settings/reading', 'Photo reading'],
+] as const;
 
 const navigationTheme = {
   ...DarkTheme,
@@ -85,7 +97,11 @@ export default function RootLayout() {
                 }}>
                 <Stack.Protected guard={status === 'signedIn'}>
                   <Stack.Screen name="(tabs)" />
-                  <Stack.Screen name="settings" />
+                  {/* Settings screens sit on the root stack (no nested stack), so every one of
+                      them gets the system back button on iOS, including the first. */}
+                  {settingsScreens.map(([name, title]) => (
+                    <Stack.Screen key={name} name={name} options={{ ...stackHeader, title }} />
+                  ))}
                   <Stack.Screen name="room/[id]" options={{ ...stackHeader, title: 'Room' }} />
                   <Stack.Screen name="item/[id]" options={{ ...stackHeader, title: 'Item' }} />
                   <Stack.Screen name="item/new" options={{ ...stackHeader, title: 'Add item' }} />
@@ -103,6 +119,13 @@ export default function RootLayout() {
                     name="permission"
                     options={{ ...stackHeader, title: 'Reminders', presentation: 'modal' }}
                   />
+                  <Stack.Screen name="checkout" options={{ ...stackHeader, title: 'Use & scan' }} />
+                  <Stack.Screen name="nutrition" options={{ ...stackHeader, title: 'Nutrition' }} />
+                  <Stack.Screen name="meal/[id]" options={{ ...stackHeader, title: 'Meal' }} />
+                  <Stack.Screen
+                    name="art/[locationId]"
+                    options={{ ...stackHeader, title: 'Room art' }}
+                  />
                 </Stack.Protected>
                 <Stack.Protected guard={status !== 'signedIn'}>
                   <Stack.Screen name="(auth)" />
@@ -113,6 +136,8 @@ export default function RootLayout() {
             )}
           </ThemeProvider>
         </QueryClientProvider>
+        {/* Celebration effects (particles, +XP, level-up) above every screen; never takes touches. */}
+        <FxLayer />
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );

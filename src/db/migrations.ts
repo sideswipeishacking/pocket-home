@@ -119,7 +119,42 @@ create table meta (key text primary key, value text not null);
 /** v2: household time zone (server migration 20261215150000). */
 const v2 = `alter table household_settings add column time_zone text;`;
 
-const migrations: string[] = [v1, v2];
+/** v3: product details and nutrition, meals and food log, room art, work start times (server 20261217120000). */
+const v3 = `
+alter table products add column full_name text;
+alter table products add column receipt_names text not null default '[]';
+alter table products add column net_quantity real;
+alter table products add column net_unit text;
+alter table products add column nutrition text;
+alter table products add column ingredients text;
+alter table products add column allergens text not null default '[]';
+alter table products add column nutri_score text;
+alter table products add column front_image_path text;
+alter table products add column back_image_path text;
+alter table products add column info_source text;
+alter table products add column serving_size real;
+alter table household_settings add column nutrition_targets text;
+alter table school_timetable add column start_time text;
+alter table school_exceptions add column start_time text;
+create table meals (
+  id text primary key, user_id text not null, title text not null, meal_type text not null,
+  eaten_at text not null, note text, created_at text not null
+);
+create index meals_eaten_idx on meals (eaten_at);
+create table food_logs (
+  id text primary key, user_id text not null, product_id text, meal_id text, stock_item_id text,
+  title text not null, amount real not null, unit text not null, grams real, nutrition text,
+  eaten_at text not null, created_at text not null
+);
+create index food_logs_eaten_idx on food_logs (eaten_at);
+create index food_logs_meal_idx on food_logs (meal_id);
+create table location_art (
+  id text primary key, user_id text not null, location_id text not null unique, art text not null,
+  updated_at text not null
+);
+`;
+
+const migrations: string[] = [v1, v2, v3];
 
 export function migrate(db: SQLiteDatabase): void {
   const row = db.getFirstSync<{ user_version: number }>('pragma user_version');

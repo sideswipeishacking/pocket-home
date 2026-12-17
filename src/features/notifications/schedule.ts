@@ -9,7 +9,7 @@ import { Platform } from 'react-native';
 import { openAlerts, forecastsByProduct } from '@/features/alerts/repo';
 import type { AlertToSend } from '@/features/alerts/repo';
 import { querySchedule, weekendPrep } from '@/features/chores/repo';
-import { atLocal, addDays, hhmm, localDate, localTime } from '@/features/chores/rules';
+import { afterWork, atLocal, addDays, hhmm, localDate, localTime } from '@/features/chores/rules';
 import { readPrefs, readScheduleContext } from '@/features/household/context';
 import { currentUserId } from '@/lib/user';
 
@@ -141,11 +141,15 @@ export function planNotifications(now = new Date()): PlannedNotification[] {
     }
   }
 
+  // Nothing is sent during work (it waits until you are home), nor in quiet hours.
   return planned
-    .map((p) => ({
-      ...p,
-      at: afterQuietHours(p.at, prefs.quiet_hours_start, prefs.quiet_hours_end, tz),
-    }))
+    .map((p) => {
+      const home = afterWork(p.at, ctx)?.at ?? p.at;
+      return {
+        ...p,
+        at: afterQuietHours(home, prefs.quiet_hours_start, prefs.quiet_hours_end, tz),
+      };
+    })
     .filter((p) => p.at > now)
     .sort((a, b) => a.at.getTime() - b.at.getTime())
     .slice(0, MAX_PENDING);
@@ -211,10 +215,12 @@ export async function presentStockAlerts(alerts: AlertToSend[]): Promise<void> {
   if ((await permissionStatus()) !== 'granted') return;
   const userId = currentUserId();
   const prefs = readPrefs(userId);
-  const tz = readScheduleContext(userId).timeZone;
+  const ctx = readScheduleContext(userId);
+  const tz = ctx.timeZone;
   const now = new Date();
   for (const alert of alerts) {
-    const at = afterQuietHours(now, prefs.quiet_hours_start, prefs.quiet_hours_end, tz);
+    const home = afterWork(now, ctx)?.at ?? now;
+    const at = afterQuietHours(home, prefs.quiet_hours_start, prefs.quiet_hours_end, tz);
     await Notifications.scheduleNotificationAsync({
       identifier: `stock:${alert.productId}:${alert.kind}`,
       content: {

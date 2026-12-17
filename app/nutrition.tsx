@@ -1,0 +1,420 @@
+/**
+ * Nutrition overview for a day, week, month or any range of days. Numbers come from what was
+ * logged (each entry's nutrition fixed when it was logged). Entries without values are counted
+ * and said, never treated as zero.
+ */
+import { router, Stack, useLocalSearchParams } from 'expo-router';
+import { useMemo, useState } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
+
+import {
+  AppText,
+  Button,
+  Card,
+  EmptyState,
+  IconButton,
+  InlineMessage,
+  ListRow,
+  PixelIcon,
+  Screen,
+  SectionHeader,
+  Segmented,
+  Sheet,
+  TextField,
+} from '@/components';
+import { DatePickerSheet } from '@/components/DatePickerSheet';
+import { useDbQuery } from '@/db/useDbQuery';
+import type { FoodLog, Meal, Nutrition } from '@/db/schema';
+import { readSettings } from '@/features/household/context';
+import { updateSettings } from '@/features/household/repo';
+import {
+  EU_REFERENCE_INTAKES,
+  formatNutrient,
+  NUTRIENTS,
+  sumNutrition,
+  type NutrientKey,
+} from '@/features/food/nutrition';
+import {
+  averagePerLoggedDay,
+  containsToday,
+  customPeriod,
+  dailyTotals,
+  fromDayKey,
+  periodFor,
+  periodLabel,
+  shiftPeriod,
+  type Period,
+  type PeriodKind,
+} from '@/features/food/periods';
+import { mealLabel, queryLogs, queryMeals } from '@/features/food/repo';
+import { DailyBars, DailyTable, MacroBar, MeterList } from '@/features/food/ui/charts';
+import { stackHeader } from '@/lib/stackHeader';
+import { currentUserId } from '@/lib/user';
+import { useLayout } from '@/lib/useLayout';
+import { colors, radius, space } from '@/theme';
+
+const KINDS: { value: PeriodKind; label: string }[] = [
+  { value: 'day', label: 'Day' },
+  { value: 'week', label: 'Week' },
+  { value: 'month', label: 'Month' },
+  { value: 'custom', label: 'Range' },
+];
+
+const timeOf = (iso: string) =>
+  new Date(iso).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+
+export default function NutritionScreen() {
+  const params = useLocalSearchParams<{ day?: string }>();
+  const { isTabletLayout } = useLayout();
+  const [period, setPeriod] = useState<Period>(() =>
+    periodFor('day', params.day ? fromDayKey(params.day) : new Date()),
+  );
+  const [picker, setPicker] = useState<null | 'date' | 'range'>(null);
+  const [asTable, setAsTable] = useState(false);
+  const [editingTargets, setEditingTargets] = useState(false);
+
+  const data = useDbQuery(
+    () => {
+      const logs = queryLogs(period.from, period.to);
+      const meals = queryMeals(period.from, period.to);
+      const settings = readSettings(currentUserId());
+      return { logs, meals, targets: settings.nutrition_targets ?? null };
+    },
+    ['food_logs', 'meals', 'household_settings'],
+    [period.from.getTime(), period.to.getTime()],
+  );
+  const days = useMemo(() => dailyTotals(period, data.logs), [period, data.logs]);
+  const total = useMemo(() => sumNutrition(data.logs.map((l) => l.nutrition)), [data.logs]);
+  const single = period.kind === 'day';
+  const avg = useMemo(() => (single ? null : averagePerLoggedDay(days)), [single, days]);
+  const loggedDays = days.filter((d) => d.total.entries > 0).length;
+  const shown = single ? total : avg;
+  const kcalTarget = data.targets?.energy_kcal ?? null;
+  const atEnd = containsToday(period) || period.to > new Date();
+
+  const changeKind = (kind: PeriodKind) => {
+    if (kind === 'custom') {
+      setPicker('range');
+      return;
+    }
+    const anchor = containsToday(period) ? new Date() : period.from;
+    setPeriod(periodFor(kind, anchor));
+  };
+
+  const openDay = (key: string) => setPeriod(periodFor('day', fromDayKey(key)));
+
+  const nav = (
+    <View style={styles.navRow}>
+      <IconButton
+        icon="back"
+        accessibilityLabel="Earlier"
+        onPress={() => setPeriod(shiftPeriod(period, -1))}
+      />
+      <Pressable
+        style={styles.navLabel}
+        onPress={() => setPicker(period.kind === 'custom' ? 'range' : 'date')}
+        accessibilityRole="button"
+        accessibilityLabel={`${periodLabel(period)}. Pick a date`}
+        testID="nutrition-pick-date">
+        <PixelIcon name="calendar" size={16} color={colors.accent.cyan} />
+        <AppText variant="heading" numberOfLines={1}>
+          {periodLabel(period)}
+        </AppText>
+      </Pressable>
+      {atEnd ? (
+        <View style={styles.navSpacer} />
+      ) : (
+        <IconButton
+          icon="chevron"
+          accessibilityLabel="Later"
+          onPress={() => setPeriod(shiftPeriod(period, 1))}
+        />
+      )}
+    </View>
+  );
+
+  const hero = (
+    <Card testID="nutrition-hero">
+      <AppText variant="caption" tone="secondary">
+        {single ? 'Energy' : `Average per logged day · ${loggedDays} of ${days.length} days logged`}
+      </AppText>
+      <View style={styles.heroRow}>
+        <AppText
+          style={styles.hero}
+          accessibilityLabel={`${Math.round(shown?.energy_kcal ?? 0)} kilocalories`}>
+          {shown ? Math.round(shown.energy_kcal).toLocaleString() : '–'}
+        </AppText>
+        <AppText variant="heading" tone="secondary">
+          kcal
+        </AppText>
+        {kcalTarget ? (
+          <AppText variant="body" tone="secondary" style={styles.heroTarget}>
+            {`of ${Math.round(kcalTarget).toLocaleString()}`}
+          </AppText>
+        ) : null}
+      </View>
+      {!single && total.entries > 0 ? (
+        <AppText variant="caption" tone="secondary">
+          {`Total ${Math.round(total.energy_kcal).toLocaleString()} kcal in ${total.entries} entries`}
+        </AppText>
+      ) : null}
+      {total.unknown > 0 ? (
+        <InlineMessage
+          tone="info"
+          message={`${total.unknown} of ${total.entries} entries have no nutrition values (product without data), so the numbers are lower than what was eaten.`}
+        />
+      ) : null}
+      {shown ? <MacroBar total={shown} /> : null}
+    </Card>
+  );
+
+  const chart =
+    !single && days.length > 1 ? (
+      <Card>
+        <SectionHeader
+          title="Energy per day"
+          action={{
+            label: asTable ? 'Show chart' : 'Show table',
+            onPress: () => setAsTable((v) => !v),
+          }}
+        />
+        {asTable ? (
+          <DailyTable days={days} onOpenDay={openDay} />
+        ) : (
+          <DailyBars days={days} target={kcalTarget} onOpenDay={openDay} />
+        )}
+      </Card>
+    ) : null;
+
+  const meters = shown ? (
+    <Card>
+      <SectionHeader
+        title={single ? 'Nutrients' : 'Nutrients per logged day'}
+        action={{
+          label: data.targets ? 'Targets' : 'Set targets',
+          onPress: () => setEditingTargets(true),
+        }}
+      />
+      <MeterList total={shown} targets={data.targets} />
+      {!data.targets ? (
+        <AppText variant="caption" tone="secondary">
+          No targets set. Set your own, or start from the EU reference intakes.
+        </AppText>
+      ) : null}
+    </Card>
+  ) : null;
+
+  const entries = single ? <DayEntries logs={data.logs} meals={data.meals} /> : null;
+
+  const empty = total.entries === 0 && (
+    <EmptyState
+      illustration="empty-list"
+      title={single ? 'Nothing logged this day' : 'Nothing logged in this period'}
+      body="Scan or pick what you eat in Use & scan; it shows up here with its nutrition."
+      action={{ label: 'Use & scan', onPress: () => router.push('/checkout') }}
+    />
+  );
+
+  return (
+    <Screen edges={['left', 'right', 'bottom']} testID="nutrition-screen">
+      <Stack.Screen options={{ ...stackHeader, title: 'Nutrition' }} />
+      <Segmented label="Period" options={KINDS} value={period.kind} onChange={changeKind} />
+      {nav}
+      {empty ||
+        (isTabletLayout ? (
+          <View style={styles.columns}>
+            <View style={styles.col}>
+              {hero}
+              {chart}
+              {entries}
+            </View>
+            <View style={styles.col}>{meters}</View>
+          </View>
+        ) : (
+          <>
+            {hero}
+            {chart}
+            {meters}
+            {entries}
+          </>
+        ))}
+      <DatePickerSheet
+        visible={picker === 'date'}
+        title="Pick a date"
+        onClose={() => setPicker(null)}
+        max={new Date()}
+        value={period.from}
+        onPick={(d) => setPeriod(periodFor(period.kind === 'custom' ? 'day' : period.kind, d))}
+      />
+      <DatePickerSheet
+        visible={picker === 'range'}
+        title="Pick a range"
+        onClose={() => setPicker(null)}
+        max={new Date()}
+        range={
+          period.kind === 'custom'
+            ? { from: period.from, to: new Date(period.to.getTime() - 1) }
+            : null
+        }
+        onPickRange={(a, b) => setPeriod(customPeriod(a, b))}
+      />
+      <TargetsSheet
+        visible={editingTargets}
+        targets={data.targets}
+        onClose={() => setEditingTargets(false)}
+      />
+    </Screen>
+  );
+}
+
+function DayEntries({ logs, meals }: { logs: FoodLog[]; meals: Meal[] }) {
+  const byMeal = new Map<string, FoodLog[]>();
+  const loose: FoodLog[] = [];
+  for (const l of logs) {
+    if (l.meal_id) byMeal.set(l.meal_id, [...(byMeal.get(l.meal_id) ?? []), l]);
+    else loose.push(l);
+  }
+  return (
+    <Card>
+      <SectionHeader title="What you had" />
+      {meals.map((m) => {
+        const list = byMeal.get(m.id) ?? [];
+        const t = sumNutrition(list.map((l) => l.nutrition));
+        return (
+          <ListRow
+            key={m.id}
+            title={m.title}
+            subtitle={`${timeOf(m.eaten_at)} · ${mealLabel(m.meal_type)} · ${list.length} ${list.length === 1 ? 'item' : 'items'}`}
+            trailing={<AppText variant="numeric">{`${Math.round(t.energy_kcal)} kcal`}</AppText>}
+            leading={<PixelIcon name="food" size={20} color={colors.accent.mint} />}
+            onPress={() => router.push({ pathname: '/meal/[id]', params: { id: m.id } })}
+            chevron
+            testID={`meal-row-${m.title}`}
+          />
+        );
+      })}
+      {loose.map((l) => (
+        <ListRow
+          key={l.id}
+          title={l.title}
+          subtitle={`${timeOf(l.eaten_at)} · ${formatNutrient(l.amount, l.unit === 'pack' ? ' packs' : l.unit === 'pcs' ? ' pcs' : ` ${l.unit}`)}`}
+          trailing={
+            <AppText variant="numeric" tone={l.nutrition ? 'primary' : 'secondary'}>
+              {l.nutrition?.energy_kcal !== undefined
+                ? `${Math.round(l.nutrition.energy_kcal)} kcal`
+                : 'no data'}
+            </AppText>
+          }
+          onPress={
+            l.stock_item_id
+              ? () => router.push({ pathname: '/item/[id]', params: { id: l.stock_item_id! } })
+              : undefined
+          }
+        />
+      ))}
+    </Card>
+  );
+}
+
+const TARGET_KEYS = NUTRIENTS.filter((n) => n.key !== 'energy_kj');
+
+function TargetsSheet({
+  visible,
+  targets,
+  onClose,
+}: {
+  visible: boolean;
+  targets: Nutrition | null;
+  onClose: () => void;
+}) {
+  const toText = (t: Nutrition | null) =>
+    Object.fromEntries(
+      TARGET_KEYS.map((n) => [n.key, t?.[n.key] !== undefined ? String(t[n.key]) : '']),
+    ) as Record<NutrientKey, string>;
+  const [text, setText] = useState(() => toText(targets));
+  const [prevVisible, setPrevVisible] = useState(visible);
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
+    if (visible) setText(toText(targets));
+  }
+
+  const save = () => {
+    const out: Nutrition = {};
+    for (const n of TARGET_KEYS) {
+      const v = Number((text[n.key] ?? '').replace(',', '.'));
+      if (text[n.key]?.trim() && Number.isFinite(v) && v > 0) out[n.key] = v;
+    }
+    updateSettings({ nutrition_targets: Object.keys(out).length > 0 ? out : null });
+    onClose();
+  };
+
+  return (
+    <Sheet visible={visible} title="Daily targets" onClose={onClose} testID="targets-sheet">
+      <View style={styles.riBox}>
+        <AppText variant="caption" tone="secondary">
+          EU reference intakes for an average adult (Regulation (EU) 1169/2011): a general guide
+          printed on food labels, not personal advice. Change any number to your own.
+        </AppText>
+        <Button
+          label="Fill in EU reference intakes"
+          variant="secondary"
+          onPress={() => setText(toText(EU_REFERENCE_INTAKES))}
+          testID="targets-eu"
+        />
+      </View>
+      {TARGET_KEYS.map((n) => (
+        <TextField
+          key={n.key}
+          label={`${n.label} (${n.unit})`}
+          value={text[n.key] ?? ''}
+          onChangeText={(v) => setText((t) => ({ ...t, [n.key]: v }))}
+          keyboardType="decimal-pad"
+          optional
+          testID={`target-${n.key}`}
+        />
+      ))}
+      <Button label="Save targets" icon="check" onPress={save} testID="targets-save" />
+      {targets ? (
+        <Button
+          label="Remove all targets"
+          variant="ghost"
+          onPress={() => {
+            updateSettings({ nutrition_targets: null });
+            onClose();
+          }}
+        />
+      ) : null}
+    </Sheet>
+  );
+}
+
+const styles = StyleSheet.create({
+  navRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  navLabel: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: space.sm,
+    minHeight: 44,
+    borderRadius: radius.chip,
+  },
+  navSpacer: { width: 44 },
+  heroRow: { flexDirection: 'row', alignItems: 'baseline', gap: space.sm, flexWrap: 'wrap' },
+  hero: {
+    fontSize: 48,
+    lineHeight: 54,
+    fontWeight: '800',
+    color: colors.text.primary,
+    fontVariant: ['tabular-nums'],
+  },
+  heroTarget: { marginLeft: space.xs },
+  riBox: {
+    gap: space.sm,
+    padding: space.md,
+    borderRadius: radius.card,
+    backgroundColor: colors.bg.sunken,
+  },
+  columns: { flexDirection: 'row', gap: space.xl, alignItems: 'flex-start' },
+  col: { flex: 1, gap: space.lg },
+});
