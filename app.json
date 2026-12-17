@@ -2,7 +2,7 @@
   "expo": {
     "name": "Pocket Home",
     "slug": "pocket-home",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "scheme": "pockethome",
     "orientation": "default",
     "icon": "./assets/brand/icon.png",
