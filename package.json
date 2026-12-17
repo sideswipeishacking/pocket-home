@@ -81,7 +81,8 @@
     "db:stop": "supabase stop",
     "db:reset": "supabase db reset",
     "functions:serve": "supabase functions serve --env-file supabase/functions/.env.local",
-    "assets:derive": "python -I scripts/derive_assets.py"
+    "assets:derive": "python -I scripts/derive_assets.py",
+    "eas-build-pre-install": "bash scripts/eas-build-pre-install.sh"
   },
   "private": true
 }

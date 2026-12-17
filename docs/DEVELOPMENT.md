@@ -113,7 +113,9 @@ through `stock_events`.
 - **GitHub**: public repository `sideswipeishacking/pocket-home`.
 - **EAS**: project `@snap-studios-llc/pocket-home` linked (`extra.eas.projectId`), EAS Update
   configured. `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_KEY` (publishable key) are set
-  in the `development`, `preview` and `production` environments. No builds have been started.
+  in the `development`, `preview` and `production` environments. The first Android preview build
+  (`2f3216aa`) ran out of memory while compiling Skia for all four CPU types. The fix below (fewer
+  CPU types per profile, swap on the builder) is checked locally but has not had a cloud build yet.
 - **Supabase**: hosted project `pocket-home` (ref `endcbysjvmrmfcylykjg`, region
   eu-central-1) in the SNAP Studios LLC organisation. Steps 1-5 below are done: 5 migrations
   applied, 4 functions deployed, function secrets and both Vault secrets set, the
@@ -155,6 +157,23 @@ npx eas-cli@latest update --channel preview --message "..."   # JS-only over-the
 - Each profile reads the EAS environment of the same name (`development`, `preview`,
   `production`); set `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_KEY` there with
   `npx eas-cli@latest env:create`.
+- **Android CPU types and memory**: the Expo account is on the Free plan. Its Android builder has
+  4 vCPUs and 16 GB of RAM, and the `large` resource class is paid-only. Compiling Skia's
+  bindings needs up to 3.4 GB for a single file (`RNSkManager.cpp`; 2.4 GB each for
+  `RNSkPictureView.cpp` and `ViewProperty.cpp`), several compile at once, and the first preview
+  build was killed for running out of memory. So each profile builds only the CPU types it needs,
+  set with `ORG_GRADLE_PROJECT_reactNativeArchitectures` in `eas.json`:
+  - `preview`: `arm64-v8a`, which every current phone uses. The API 37 x86_64 emulator image
+    used here lists `arm64-v8a` through ARM translation.
+  - `development`: `arm64-v8a` and `x86_64`, so it also runs natively on the emulator.
+  - `production`: `armeabi-v7a` and `arm64-v8a` for Google Play.
+
+  The `eas-build-pre-install` hook (`scripts/eas-build-pre-install.sh`) also adds 10 GB of swap
+  on Expo's cloud Android builders, so a memory spike slows the build instead of failing it. It
+  does nothing on iOS or local builds, and skips itself without failing the build if it can't add
+  swap. The Free plan cancels builds after 45 minutes, which is the other reason to build fewer
+  CPU types.
+
 - **iOS signing**: the widget is an app extension (`xyz.snapstudios.pockethome.widget`) sharing the
   App Group `group.xyz.snapstudios.pockethome` with the app. The `expo-widgets` plugin declares it
   in `extra.eas.build.experimental.ios.appExtensions`, so EAS creates both provisioning profiles
