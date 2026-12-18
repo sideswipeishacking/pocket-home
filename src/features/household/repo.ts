@@ -4,6 +4,8 @@ import { commit } from '@/db/mutate';
 import type { HouseholdSettings, NotificationPrefs } from '@/db/schema';
 import { currentUserId } from '@/lib/user';
 
+import { defaultPrefs, defaultSettings } from './context';
+
 /*
  * Prefs and settings are sent as patches: only the changed columns. The server updates just
  * those (and inserts the row with its defaults if it has none). Writing the whole row would
@@ -12,7 +14,15 @@ import { currentUserId } from '@/lib/user';
  */
 export function updatePrefs(values: Partial<Omit<NotificationPrefs, 'user_id'>>): void {
   const userId = currentUserId();
-  commit([{ entity: 'notification_prefs', op: 'patch', key: { user_id: userId }, values }]);
+  commit([
+    {
+      entity: 'notification_prefs',
+      op: 'patch',
+      key: { user_id: userId },
+      values,
+      localDefaults: defaultPrefs(userId),
+    },
+  ]);
 }
 
 export function updateSettings(
@@ -25,6 +35,7 @@ export function updateSettings(
       op: 'patch',
       key: { user_id: userId },
       values: { ...values, updated_at: nowIso() },
+      localDefaults: defaultSettings(userId),
     },
   ]);
 }

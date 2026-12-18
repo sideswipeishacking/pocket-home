@@ -77,6 +77,30 @@ export function colourIndexOf(arr: number[], base: number): number {
   return arr[base + F.colour] ?? 0;
 }
 
+/**
+ * A #rgb, #rgba, #rrggbb or #rrggbbaa colour as Skia's [r, g, b, a] (0 to 1); white when it can't
+ * be read. Runs on the UI thread: Skia.Color can't be called from a worklet there (it crashed the
+ * app on launch), so the particle canvas converts its palette with this instead.
+ */
+export function rgbaOf(hex: string): Float32Array {
+  'worklet';
+  let h = typeof hex === 'string' && hex.charAt(0) === '#' ? hex.slice(1) : '';
+  if (h.length === 3 || h.length === 4) {
+    let long = '';
+    for (let i = 0; i < h.length; i += 1) long += h.charAt(i) + h.charAt(i);
+    h = long;
+  }
+  if (h.length !== 6 && h.length !== 8) return new Float32Array([1, 1, 1, 1]);
+  const r = parseInt(h.slice(0, 2), 16);
+  const g = parseInt(h.slice(2, 4), 16);
+  const b = parseInt(h.slice(4, 6), 16);
+  const a = h.length === 8 ? parseInt(h.slice(6, 8), 16) : 255;
+  if (Number.isNaN(r) || Number.isNaN(g) || Number.isNaN(b) || Number.isNaN(a)) {
+    return new Float32Array([1, 1, 1, 1]);
+  }
+  return new Float32Array([r / 255, g / 255, b / 255, a / 255]);
+}
+
 type Rand = () => number;
 
 function particle(

@@ -15,7 +15,17 @@ export type Change =
   /** Insert or replace a whole row. */
   | { entity: SyncedEntity; op: 'put'; row: Row }
   /** Update some columns of an existing row (matched by its key). */
-  | { entity: SyncedEntity; op: 'patch'; key: Row; values: Row }
+  | {
+      entity: SyncedEntity;
+      op: 'patch';
+      key: Row;
+      values: Row;
+      /**
+       * For one-row-per-user tables (settings, prefs): the row to create on this device first
+       * when it has none yet (before the first download). Only `values` is sent to the server.
+       */
+      localDefaults?: Row;
+    }
   | { entity: SyncedEntity; op: 'delete'; key: Row }
   /** Update the local copy only: the server derives this itself (stock quantities from events). */
   | { entity: SyncedEntity; op: 'local'; key: Row; values: Row };
@@ -73,6 +83,14 @@ export function commit(changes: Change[], source: CommitSource = 'user'): void {
         payload = change.row;
       } else if (change.op === 'patch') {
         key = change.key;
+        // Without a local row the update would change nothing here, so anything that checks the
+        // value and writes it again (the time-zone refresh) would loop forever.
+        if (change.localDefaults) {
+          tx.insert(table)
+            .values({ ...change.localDefaults, ...change.key })
+            .onConflictDoNothing()
+            .run();
+        }
         tx.update(table).set(change.values).where(whereKey(table, key)).run();
         payload = { ...change.key, ...change.values };
       } else {
