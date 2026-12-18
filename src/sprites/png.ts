@@ -3,8 +3,8 @@
  * nearest neighbour, zlib "stored" blocks (no compression library needed). Pure, so it runs in
  * the app, the Android widget task and unit tests alike.
  */
+import { runsToPaths, type PixelRun, type Sprite } from './generate';
 import { SPRITE_SIZE } from './templates';
-import type { Sprite } from './generate';
 
 const CRC_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -76,22 +76,31 @@ function parseHex(colour: string): [number, number, number, number] {
   return [(value >> 16) & 255, (value >> 8) & 255, value & 255, 255];
 }
 
-/** PNG bytes for a sprite at `size` px (rounded down to a whole multiple of 16, at least 16). */
-export function encodeSpritePng(sprite: Sprite, size: number): Uint8Array {
-  const scale = Math.max(1, Math.floor(size / SPRITE_SIZE));
-  const side = SPRITE_SIZE * scale;
+/**
+ * PNG bytes for an indexed image (palette + tRNS): `pixels` holds `width * height` palette
+ * indices, row-major, and each is drawn as a `scale` x `scale` block (nearest neighbour).
+ */
+export function encodeIndexedPng(
+  width: number,
+  height: number,
+  pixels: ArrayLike<number>,
+  palette: readonly string[],
+  scale = 1,
+): Uint8Array {
+  const outWidth = width * scale;
+  const outHeight = height * scale;
 
   const header = new Uint8Array(13);
   const hv = new DataView(header.buffer);
-  hv.setUint32(0, side);
-  hv.setUint32(4, side);
+  hv.setUint32(0, outWidth);
+  hv.setUint32(4, outHeight);
   header[8] = 8; // bit depth
   header[9] = 3; // indexed colour
   header[10] = 0;
   header[11] = 0;
   header[12] = 0;
 
-  const rgba = sprite.palette.map(parseHex);
+  const rgba = palette.map(parseHex);
   const plte = new Uint8Array(rgba.length * 3);
   const trns = new Uint8Array(rgba.length);
   rgba.forEach(([r, g, b, a], i) => {
@@ -101,13 +110,13 @@ export function encodeSpritePng(sprite: Sprite, size: number): Uint8Array {
     trns[i] = a;
   });
 
-  const raw = new Uint8Array(side * (side + 1));
-  for (let y = 0; y < side; y += 1) {
-    const row = y * (side + 1);
+  const raw = new Uint8Array(outHeight * (outWidth + 1));
+  for (let y = 0; y < outHeight; y += 1) {
+    const row = y * (outWidth + 1);
     raw[row] = 0; // filter: none
     const sy = Math.floor(y / scale);
-    for (let x = 0; x < side; x += 1) {
-      raw[row + 1 + x] = sprite.pixels[sy * SPRITE_SIZE + Math.floor(x / scale)] ?? 0;
+    for (let x = 0; x < outWidth; x += 1) {
+      raw[row + 1 + x] = pixels[sy * width + Math.floor(x / scale)] ?? 0;
     }
   }
 
@@ -129,6 +138,12 @@ export function encodeSpritePng(sprite: Sprite, size: number): Uint8Array {
   return out;
 }
 
+/** PNG bytes for a sprite at `size` px (rounded down to a whole multiple of 16, at least 16). */
+export function encodeSpritePng(sprite: Sprite, size: number): Uint8Array {
+  const scale = Math.max(1, Math.floor(size / SPRITE_SIZE));
+  return encodeIndexedPng(SPRITE_SIZE, SPRITE_SIZE, sprite.pixels, sprite.palette, scale);
+}
+
 const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
 
 export function toBase64(bytes: Uint8Array): string {
@@ -146,14 +161,13 @@ export function toBase64(bytes: Uint8Array): string {
   return out;
 }
 
-/** SVG markup for a sprite (crisp edges), used by Android widgets that take an SVG string. */
-export function spriteSvg(
-  sprite: Sprite,
-  size: number,
-  runs: { x: number; y: number; width: number; colour: string }[],
-): string {
-  const rects = runs
-    .map((r) => `<rect x="${r.x}" y="${r.y}" width="${r.width}" height="1" fill="${r.colour}"/>`)
+/**
+ * SVG markup for a sprite (crisp edges, one path per colour), used by Android widgets that take
+ * an SVG string.
+ */
+export function spriteSvg(sprite: Sprite, size: number, runs: readonly PixelRun[]): string {
+  const paths = runsToPaths(runs)
+    .map((p) => `<path d="${p.d}" fill="${p.colour}"/>`)
     .join('');
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 16 16" shape-rendering="crispEdges">${rects}</svg>`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 16 16" shape-rendering="crispEdges">${paths}</svg>`;
 }

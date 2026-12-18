@@ -14,7 +14,7 @@ import {
   SectionHeader,
   Sheet,
   SyncPill,
-  TextField,
+  SliderField,
 } from '@/components';
 import { TabHeader } from '@/components/TabHeader';
 import { useDbQuery } from '@/db/useDbQuery';
@@ -72,7 +72,7 @@ export default function Money() {
       <AppText variant="caption" tone="secondary">
         Spent (confirmed receipts)
       </AppText>
-      <AppText variant="display" testID="money-spent">
+      <AppText variant="amount" testID="money-spent" numberOfLines={1} adjustsFontSizeToFit>
         {formatCents(data.spent)}
       </AppText>
       {budget !== null ? (
@@ -225,13 +225,16 @@ export default function Money() {
         visible={editing}
         title={`Budget for ${monthLabel(month)}`}
         onClose={() => setEditing(false)}>
-        <TextField
+        <SliderField
           label="Monthly budget"
-          value={budgetText}
-          onChangeText={setBudgetText}
-          keyboardType="decimal-pad"
-          placeholder="0,00"
-          error={budgetText && parseMoney(budgetText) === null ? 'Use an amount like 250,00' : null}
+          value={(parseMoney(budgetText) ?? 0) / 100}
+          onChange={(euros) => setBudgetText(euros > 0 ? centsInput(Math.round(euros * 100)) : '')}
+          min={0}
+          max={1500}
+          step={10}
+          format={(euros) => (euros > 0 ? formatCents(Math.round(euros * 100)) : 'No budget')}
+          ends={['None', formatCents(150000)]}
+          colour={colors.accent.peach}
           testID="budget-input"
         />
         <Button

@@ -386,6 +386,101 @@ export function findByBarcode(code: string): Product | null {
   return getDb().select().from(products).where(eq(products.barcode, code)).get() ?? null;
 }
 
+// Restocking (scan what you bought) ------------------------------------------------------------
+
+/** Where a product's stock is kept: the place holding the most of it, or null for none yet. */
+export function usualItem(productId: string): StockItem | null {
+  const rows = getDb().select().from(stockItems).where(eq(stockItems.product_id, productId)).all();
+  return (
+    rows
+      .slice()
+      .sort(
+        (a, b) =>
+          b.unopened + b.open_fraction - (a.unopened + a.open_fraction) ||
+          b.updated_at.localeCompare(a.updated_at),
+      )[0] ?? null
+  );
+}
+
+/** Room kinds that suit a category, best first: where a new product most likely goes. */
+const PLACE_FOR: Record<string, readonly string[]> = {
+  dairy: ['fridge', 'kitchen', 'pantry'],
+  frozen: ['freezer', 'fridge', 'kitchen'],
+  produce: ['kitchen', 'pantry', 'fridge'],
+  food: ['pantry', 'kitchen', 'storage'],
+  drinks: ['pantry', 'kitchen', 'storage'],
+  cleaning: ['cleaning', 'utility', 'kitchen', 'bathroom'],
+  household: ['utility', 'storage', 'cleaning', 'hallway'],
+  personal: ['bathroom', 'toilet', 'bedroom'],
+};
+
+/** The best existing place for a new product of this category (null when there are none). */
+export function suggestLocation(category: string): Location | null {
+  const all = queryLocations();
+  const kinds = PLACE_FOR[category] ?? [];
+  for (const kind of kinds) {
+    const match =
+      all.find((l) => l.kind === kind && !l.cabinet) ?? all.find((l) => l.kind === kind);
+    if (match) return match;
+  }
+  return all[0] ?? null;
+}
+
+export type RestockResult = { itemId: string; locationId: string | null; undo: () => void };
+
+/**
+ * Bought more: add whole packs to the product's stock at `locationId` (default: where most of it
+ * already is), recorded as a purchase event. Returns an undo for the toast.
+ */
+export function restockProduct(
+  productId: string,
+  packs: number,
+  locationId?: string | null,
+): RestockResult | null {
+  if (!(packs > 0)) return null;
+  const db = getDb();
+  const product = db.select().from(products).where(eq(products.id, productId)).get();
+  if (!product) return null;
+  let item =
+    locationId === undefined
+      ? usualItem(productId)
+      : (db
+          .select()
+          .from(stockItems)
+          .where(
+            and(
+              eq(stockItems.product_id, productId),
+              locationId ? eq(stockItems.location_id, locationId) : isNull(stockItems.location_id),
+            ),
+          )
+          .get() ?? null);
+  const changes: Change[] = [];
+  if (!item) {
+    item = {
+      id: newId(),
+      user_id: currentUserId(),
+      product_id: productId,
+      location_id: locationId ?? null,
+      unopened: 0,
+      open_fraction: 0,
+      state: 'unknown',
+      updated_at: nowIso(),
+    };
+    changes.push({ entity: 'stock_items', op: 'put', row: item });
+  }
+  changes.push(...eventChanges(item, product.min_unopened, packs, 0, 'purchase'));
+  commit(changes);
+  const itemId = item.id;
+  return {
+    itemId,
+    locationId: item.location_id,
+    undo: () => {
+      const now = db.select().from(stockItems).where(eq(stockItems.id, itemId)).get();
+      if (now) commit(eventChanges(now, product.min_unopened, -packs, 0, 'undo_purchase'));
+    },
+  };
+}
+
 // Locations ------------------------------------------------------------------------------------
 
 export function addLocation(

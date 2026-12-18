@@ -81,7 +81,7 @@ export default function Food() {
 
   const scan = (
     <Pressable
-      onPress={() => router.push('/checkout')}
+      onPress={() => router.push({ pathname: '/checkout', params: { mode: 'use' } })}
       style={({ pressed }) => [styles.scan, pressed ? styles.scanPressed : null]}
       accessibilityRole="button"
       accessibilityLabel="Use and scan. Scan a barcode or pick what you used"
@@ -111,7 +111,11 @@ export default function Food() {
       <AppText tone="secondary">Everything you use now goes into it.</AppText>
       <View style={styles.buttons}>
         <View style={styles.flex}>
-          <Button label="Add food" icon="scan" onPress={() => router.push('/checkout')} />
+          <Button
+            label="Add food"
+            icon="scan"
+            onPress={() => router.push({ pathname: '/checkout', params: { mode: 'use' } })}
+          />
         </View>
         <View style={styles.flex}>
           <Button
@@ -139,7 +143,7 @@ export default function Food() {
             key={m.type}
             onPress={() => {
               startMeal(m.type);
-              router.push('/checkout');
+              router.push({ pathname: '/checkout', params: { mode: 'use' } });
             }}
             style={({ pressed }) => [
               styles.mealChip,

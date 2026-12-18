@@ -191,7 +191,29 @@ async function fetchAll(entity: SyncedEntity): Promise<Record<string, unknown>[]
   }
 }
 
-async function pull(): Promise<boolean> {
+/**
+ * A fingerprint of what the last applied pull wrote to each table, per signed-in user. A table
+ * whose server rows hash the same, that no local commit has touched since and that still holds
+ * the same number of rows is left alone: rewriting it would wake every screen reading it.
+ */
+const appliedHashes = new Map<SyncedEntity, string>();
+let appliedFor: string | null = null;
+
+function hashRows(rows: readonly Record<string, unknown>[]): string {
+  // FNV-1a over the JSON text; collisions only cost a skipped rewrite until the next change.
+  const text = JSON.stringify(rows);
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i += 1) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return `${rows.length}:${(h >>> 0).toString(36)}:${text.length}`;
+}
+
+/** Pull result: false when nothing was applied, otherwise whether any table changed. */
+type PullResult = false | { changed: boolean };
+
+async function pull(): Promise<PullResult> {
   if (!supabase) return false;
   const entities = Object.keys(syncedTables) as SyncedEntity[];
   const fetched = await Promise.all(entities.map(async (e) => [e, await fetchAll(e)] as const));
@@ -200,8 +222,16 @@ async function pull(): Promise<boolean> {
     .select('username, display_name, timezone, locale')
     .single();
 
+  const { data: auth } = await supabase.auth.getSession();
+  const userId = auth.session?.user.id ?? null;
+  if (userId !== appliedFor) {
+    appliedHashes.clear();
+    appliedFor = userId;
+  }
+
   const db = getDb();
   let applied = false;
+  const hashes = new Map<SyncedEntity, string>();
   db.transaction((tx) => {
     const waiting = tx
       .select({ n: sql<number>`count(*)` })
@@ -212,6 +242,15 @@ async function pull(): Promise<boolean> {
     if ((waiting?.n ?? 0) > 0) return;
     for (const [entity, rows] of fetched) {
       const table = syncedTables[entity] as SQLiteTable;
+      const hash = hashRows(rows);
+      if (appliedHashes.get(entity) === hash) {
+        const local = tx
+          .select({ n: sql<number>`count(*)` })
+          .from(table)
+          .get();
+        if ((local?.n ?? -1) === rows.length) continue;
+      }
+      hashes.set(entity, hash);
       tx.delete(table).run();
       for (let i = 0; i < rows.length; i += 50) {
         tx.insert(table)
@@ -221,10 +260,10 @@ async function pull(): Promise<boolean> {
     }
     applied = true;
   });
-  if (applied && profile.data) {
-    writeMeta('profile', JSON.stringify(profile.data));
-  }
-  return applied;
+  if (!applied) return false;
+  hashes.forEach((hash, entity) => appliedHashes.set(entity, hash));
+  if (profile.data) writeMeta('profile', JSON.stringify(profile.data));
+  return { changed: hashes.size > 0 };
 }
 
 let running: Promise<void> | null = null;
@@ -245,11 +284,13 @@ export function syncNow(): Promise<void> {
       useSyncStatus.setState({ syncing: true });
       try {
         const sent = await push();
-        if (sent && (await pull())) {
+        const pulled = sent ? await pull() : false;
+        if (pulled) {
           const at = nowIso();
           writeMeta('last_synced_at', at);
           useSyncStatus.setState({ lastSyncedAt: at, lastError: null });
-          syncListeners.forEach((listener) => listener());
+          // Nothing changed: no need to re-derive alerts, reminders and widgets.
+          if (pulled.changed) syncListeners.forEach((listener) => listener());
         }
       } catch (error) {
         useSyncStatus.setState({
@@ -268,7 +309,7 @@ export function syncNow(): Promise<void> {
 
 const syncListeners = new Set<() => void>();
 
-/** Called after a pull replaced local data. */
+/** Called after a pull changed local data. */
 export function onSynced(listener: () => void): () => void {
   syncListeners.add(listener);
   return () => syncListeners.delete(listener);
@@ -283,7 +324,9 @@ export function startSync(): () => void {
   useSyncStatus.setState({ lastSyncedAt: readMeta('last_synced_at') });
   refreshCounts();
 
-  const offCommit = onCommit(() => {
+  const offCommit = onCommit((_source, entities) => {
+    // These tables now differ from what the last pull wrote: the next pull must rewrite them.
+    entities.forEach((entity) => appliedHashes.delete(entity));
     refreshCounts();
     if (pushTimer) clearTimeout(pushTimer);
     pushTimer = setTimeout(() => void syncNow(), 1500);

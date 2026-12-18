@@ -3,12 +3,13 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { categories } from '@/features/inventory/categories';
+import { colors } from '@/theme/tokens';
 
-import { generateSprite, integerScale, Pixel, spriteRuns, spriteToAscii } from './generate';
+import { buildSprite, integerScale, runsToPaths, spriteRuns, spriteToAscii } from './generate';
 import { fnv1a32, mulberry32, normaliseProductKey, spriteSeedFor } from './hash';
-import { crc32, encodeSpritePng } from './png';
-import { resolveSprite, spriteFieldsFor } from './product-sprite';
-import { SPRITE_SIZE, templateNames, templates } from './templates';
+import { spriteArt, spriteLibrary } from './library';
+import { crc32, encodeSpritePng, spriteSvg } from './png';
+import { SPRITE_SIZE } from './templates';
 
 describe('hashing', () => {
   it('matches the published FNV-1a 32 test vectors', () => {
@@ -18,7 +19,7 @@ describe('hashing', () => {
   });
 
   it('hashes UTF-8 bytes, so umlauts are stable', () => {
-    expect(fnv1a32('Müsli')).toBe(fnv1a32('Müsli'.normalize('NFC')));
+    expect(fnv1a32('Müsli')).toBe(fnv1a32('Müsli'.normalize('NFC')));
     expect(fnv1a32('Müsli')).not.toBe(fnv1a32('Musli'));
   });
 
@@ -34,79 +35,66 @@ describe('hashing', () => {
     const values = Array.from({ length: 1000 }, () => a());
     expect(values).toEqual(Array.from({ length: 1000 }, () => b()));
     expect(values.every((v) => v >= 0 && v < 1)).toBe(true);
-    expect(values.slice(0, 3)).toMatchSnapshot();
+    expect(values.slice(0, 3)).toEqual([
+      0.6011037519201636, 0.44829055899754167, 0.8524657934904099,
+    ]);
   });
 });
 
-describe('generateSprite', () => {
-  const accent = '#6FE3C4';
+describe('buildSprite', () => {
+  const milk = spriteArt('milk')!;
 
   it('never uses Math.random', () => {
     const spy = jest.spyOn(Math, 'random');
-    generateSprite({ seed: 1, accent, templates: ['box', 'bag'] });
+    buildSprite(milk, 1);
     expect(spy).not.toHaveBeenCalled();
     spy.mockRestore();
   });
 
   it('is pure: the same input gives the same sprite', () => {
-    const one = generateSprite({ seed: 123456, accent, templates: ['jar', 'can'] });
-    const two = generateSprite({ seed: 123456, accent, templates: ['jar', 'can'] });
-    expect(two).toEqual(one);
+    expect(buildSprite(milk, 123456, 'green')).toEqual(buildSprite(milk, 123456, 'green'));
   });
 
-  it('draws different products differently', () => {
-    const rice = generateSprite({ seed: spriteSeedFor('rice'), accent, template: 'bag' });
-    const pasta = generateSprite({ seed: spriteSeedFor('pasta'), accent, template: 'bag' });
-    expect(rice.pixels).not.toEqual(pasta.pixels);
+  it('only changes the label colour between brands', () => {
+    const blue = buildSprite(milk, 1, 'blue');
+    const red = buildSprite(milk, 1, 'red');
+    expect(spriteToAscii(red)).toBe(spriteToAscii(blue));
+    expect(red.palette).not.toEqual(blue.palette);
   });
 
-  it.each(templateNames)('keeps the %s template rules', (template) => {
-    for (let seed = 0; seed < 200; seed += 1) {
-      const sprite = generateSprite({ seed: seed * 7919, accent, template });
-      expect(sprite.pixels).toHaveLength(SPRITE_SIZE * SPRITE_SIZE);
-      expect(sprite.pixels.filter((p) => p === Pixel.accent).length).toBeLessThanOrEqual(2);
-      // Navy outline, base colour from the category accent and a darker second tone.
-      expect(sprite.palette[Pixel.outline]).toBe('#0E1430');
-      expect(sprite.palette[Pixel.base]).toBe(accent);
-      expect(sprite.pixels).toContain(Pixel.outline);
-      expect(sprite.pixels).toContain(Pixel.label);
-      // Every body pixel of the template is filled; nothing is drawn outside shape + outline.
-      const mask = templates[template].mask;
-      sprite.pixels.forEach((value, index) => {
-        const char = mask[Math.floor(index / SPRITE_SIZE)]?.[index % SPRITE_SIZE];
-        if (char === '.') expect([Pixel.empty, Pixel.outline]).toContain(value);
-        else expect([Pixel.empty, Pixel.outline]).not.toContain(value);
-      });
+  it('draws the navy outline around the silhouette', () => {
+    const sprite = buildSprite(milk, 7);
+    expect(sprite.palette[0]).toBe('transparent');
+    expect(sprite.palette[1]).toBe(colors.outline);
+    sprite.pixels.forEach((value, index) => {
+      if (value === 0 || value === 1) return;
+      const x = index % SPRITE_SIZE;
+      const y = Math.floor(index / SPRITE_SIZE);
+      // A coloured pixel never touches transparency directly.
+      for (const [dx, dy] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ] as const) {
+        expect(sprite.pixels[(y + dy) * SPRITE_SIZE + (x + dx)]).not.toBe(0);
+      }
+    });
+  });
+
+  it('merges pixels into runs and paths without losing any', () => {
+    for (const art of spriteLibrary) {
+      const sprite = buildSprite(art, 99);
+      const runs = spriteRuns(sprite);
+      const filled = sprite.pixels.filter((p) => p !== 0).length;
+      expect(runs.reduce((sum, run) => sum + run.width, 0)).toBe(filled);
+      const paths = runsToPaths(runs);
+      // One path per colour, each made of `M x y h w v 1 h -w z` rectangles.
+      expect(new Set(paths.map((p) => p.colour)).size).toBe(paths.length);
+      const rects = paths.flatMap((p) => p.d.match(/M\d+ \d+h\d+v1h-\d+z/g) ?? []);
+      expect(rects.join('')).toBe(paths.map((p) => p.d).join(''));
+      expect(rects).toHaveLength(runs.length);
     }
-  });
-
-  it('picks the template from the category list by seed', () => {
-    const seen = new Set<string>();
-    for (let seed = 0; seed < 100; seed += 1) {
-      seen.add(generateSprite({ seed, accent, templates: ['bottle', 'carton', 'can'] }).template);
-    }
-    expect([...seen].sort()).toEqual(['bottle', 'can', 'carton']);
-  });
-
-  it.each([
-    ['Basmati Rice', null, 'food'],
-    ['Vollmilch', 'Ja! Natürlich', 'dairy'],
-    ['Spülmittel', null, 'cleaning'],
-    ['Toilet paper', null, 'household'],
-    ['Erdbeeren', null, 'produce'],
-  ])('snapshot: %s', (name, brand, category) => {
-    const fields = spriteFieldsFor(name, brand, category);
-    const resolved = resolveSprite({ name, brand, category, ...fields });
-    expect(resolved).not.toBeNull();
-    expect(
-      `${fields.sprite_template} ${fields.sprite_seed}\n${spriteToAscii(resolved!.sprite)}`,
-    ).toMatchSnapshot();
-  });
-
-  it('merges pixels into runs without losing any', () => {
-    const sprite = generateSprite({ seed: 99, accent, template: 'bottle' });
-    const covered = spriteRuns(sprite).reduce((sum, run) => sum + run.width, 0);
-    expect(covered).toBe(sprite.pixels.filter((p) => p !== Pixel.empty).length);
   });
 });
 
@@ -121,7 +109,7 @@ describe('scaling', () => {
 
 describe('PNG export', () => {
   it.each([96, 192, 256])('writes a valid %ipx PNG', (size) => {
-    const sprite = generateSprite({ seed: 7, accent: '#B79CFF', template: 'tube' });
+    const sprite = buildSprite(spriteArt('toothpaste')!, 7);
     const png = encodeSpritePng(sprite, size);
     const view = new DataView(png.buffer);
     expect([...png.slice(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -138,6 +126,14 @@ describe('PNG export', () => {
       offset += 12 + length;
     }
     expect(types).toEqual(['IHDR', 'PLTE', 'tRNS', 'IDAT', 'IEND']);
+  });
+
+  it('writes an SVG with one crisp path per colour', () => {
+    const sprite = buildSprite(spriteArt('cheese')!, 3);
+    const runs = spriteRuns(sprite);
+    const svg = spriteSvg(sprite, 48, runs);
+    expect(svg).toContain('shape-rendering="crispEdges"');
+    expect(svg.match(/<path /g)).toHaveLength(runsToPaths(runs).length);
   });
 });
 

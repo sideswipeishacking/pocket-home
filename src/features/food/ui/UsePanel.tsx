@@ -1,11 +1,12 @@
 /**
- * "How much did you use?" One tap on a quick amount logs it (stock + food log); a custom amount
- * takes one more tap. Shown under the scanner, in a sheet from the Food tab and on an item.
+ * "How much did you use?" One tap on a quick amount logs it (stock + food log); any other amount
+ * is dragged on a slider (or typed after tapping its value) and takes one more tap. Shown under
+ * the scanner, in a sheet from the Food tab and on an item.
  */
 import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { AppText, Button, PixelIcon, Segmented, TextField } from '@/components';
+import { AppText, Button, PixelIcon, Segmented, SliderField } from '@/components';
 import { fx } from '@/components/fx';
 import type { Product, StockItem } from '@/db/schema';
 import { quantityText } from '@/features/inventory/stock-state';
@@ -18,6 +19,33 @@ import { formatQuantity, tidy } from '../units';
 import { ProductThumb } from './ProductThumb';
 
 type Quick = { key: string; label: string; detail: string | null; amount: number; unit: UseUnit };
+
+type Range = { min: number; max: number; step: number; start: number };
+
+/** The slider's range for a unit: up to what is left (at least one pack), in steps that fit. */
+export function sliderRange(
+  product: Product,
+  item: Pick<StockItem, 'open_fraction' | 'unopened'> | null,
+  unit: UseUnit,
+): Range {
+  const net = netQuantity(product);
+  const left = item ? item.unopened + item.open_fraction : 0;
+  const packs = Math.max(1, left);
+  if (unit === 'pack') {
+    const step = packs > 4 ? 0.25 : 0.05;
+    return { min: step, max: Math.ceil(packs / step) * step, step, start: Math.min(1, packs) / 4 };
+  }
+  if (unit === 'pcs') {
+    const max = Math.max(1, Math.round((net?.unit === 'pcs' ? net.quantity : 1) * packs));
+    return { min: 1, max, step: 1, start: 1 };
+  }
+  const size = net && net.unit === unit ? net.quantity * packs : 1000;
+  const step = size <= 300 ? 5 : size <= 2000 ? 10 : 50;
+  const max = Math.max(step, Math.ceil(size / step) * step);
+  const serving = product.serving_size && net?.unit === unit ? product.serving_size : max / 4;
+  const start = Math.min(max, Math.max(step, Math.round(serving / step) * step));
+  return { min: step, max, step, start };
+}
 
 /**
  * The quick amounts for a product. Amounts bigger than what is left (unopened packs plus the
@@ -145,8 +173,10 @@ export function UsePanel({ product, item, mealTitle, onUsed, testID }: Props) {
         { value: 'ml', label: 'ml' },
       ];
   const [unit, setUnit] = useState<UseUnit>(unitOptions[0]!.value);
-  const [custom, setCustom] = useState('');
-  const amount = Number(custom.replace(',', '.'));
+  const range = useMemo(() => sliderRange(product, item, unit), [product, item, unit]);
+  // null: the slider shows the range's starting point until it is moved.
+  const [picked, setPicked] = useState<{ unit: UseUnit; value: number } | null>(null);
+  const amount = picked && picked.unit === unit ? picked.value : range.start;
   const edible = isEdible(product);
 
   const preview = (value: number, u: UseUnit) => {
@@ -170,7 +200,7 @@ export function UsePanel({ product, item, mealTitle, onUsed, testID }: Props) {
     fx.success(at?.x, at?.y, colors.accent.mint);
     if (result.logId) fx.xp(xpForNewEntry('food'), at?.x, at?.y);
     onUsed(result, `${product.name}: ${label}`);
-    setCustom('');
+    setPicked(null);
   };
 
   const stock = item
@@ -239,30 +269,21 @@ export function UsePanel({ product, item, mealTitle, onUsed, testID }: Props) {
         })}
       </View>
 
-      <View style={styles.customRow}>
-        <View style={styles.amount}>
-          <TextField
-            label="Other amount"
-            value={custom}
-            onChangeText={setCustom}
-            keyboardType="decimal-pad"
-            placeholder={unit === 'pack' ? '0.3' : '120'}
-            testID="use-amount"
-          />
-        </View>
-        <View style={styles.unit}>
-          <Segmented label="Unit" options={unitOptions} value={unit} onChange={setUnit} />
-        </View>
-      </View>
-      {amount > 0 ? (
-        <AppText variant="caption" tone="secondary">
-          {preview(amount, unit) ?? (edible ? 'No nutrition values for this product yet.' : ' ')}
-        </AppText>
-      ) : null}
+      <Segmented label="Other amount in" options={unitOptions} value={unit} onChange={setUnit} />
+      <SliderField
+        label="Other amount"
+        value={amount}
+        onChange={(value) => setPicked({ unit, value })}
+        min={range.min}
+        max={range.max}
+        step={range.step}
+        format={(v) => formatQuantity(v, unit)}
+        hint={edible ? (preview(amount, unit) ?? 'No nutrition values yet') : undefined}
+        testID="use-amount"
+      />
       <Button
-        label={amount > 0 ? `Use ${formatQuantity(amount, unit)}` : 'Use other amount'}
+        label={`Use ${formatQuantity(amount, unit)}`}
         icon="check"
-        disabled={!(amount > 0)}
         onPress={() => logUse(amount, unit, formatQuantity(amount, unit))}
         testID="use-custom"
       />
@@ -297,8 +318,5 @@ const styles = StyleSheet.create({
   },
   quickPressed: { borderBottomWidth: 1, marginTop: 3, backgroundColor: '#8BF0D4' },
   kcal: { opacity: 0.8 },
-  customRow: { flexDirection: 'row', gap: space.md, alignItems: 'flex-end', flexWrap: 'wrap' },
-  amount: { flex: 1, minWidth: 120 },
-  unit: { flex: 1, minWidth: 140 },
   note: { flexDirection: 'row', gap: space.xs, alignItems: 'center' },
 });

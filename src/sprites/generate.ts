@@ -1,137 +1,107 @@
 /**
- * Procedural product sprites: a pure, deterministic function of (seed, template, accent).
+ * Turns a hand-drawn library sprite (art/*.ts) into the pixel grid the renderers draw.
  *
- * - The seed is FNV-1a 32 of the normalised product key (see hash.ts) and drives a mulberry32
- *   PRNG; every random choice below comes from that PRNG, never from Math.random.
  * - 16x16 logical grid. Renderers scale by whole numbers only (nearest neighbour).
- * - Silhouette from the template, two-tone fill from the category accent, a 1px navy outline,
- *   a seeded label stripe and at most two accent pixels.
+ * - The navy outline is added around the silhouette here (4-neighbour, so corners stay soft),
+ *   on top of any inner outline the artist drew with 'o'.
+ * - The only per-product variation is the label colour ('1' '2' '3'), picked from the seed or
+ *   from the keyword match (e.g. an orange can for Fanta), so the same item always looks alike.
+ * - Pure and deterministic: no Math.random, results memoised per (sprite id, label).
  */
-import { colors } from '@/theme/tokens';
-import { shade } from '@/theme/color';
-
+import { ART_PALETTE, LABEL_RAMPS, OUTLINE, type LabelName, type SpriteArt } from './art/palette';
 import { mulberry32, nextInt } from './hash';
-import { SPRITE_SIZE, templates, type TemplateName } from './templates';
-
-/** Palette slots. Index 0 is transparent. */
-export const Pixel = {
-  empty: 0,
-  outline: 1,
-  base: 2,
-  shade: 3,
-  label: 4,
-  accent: 5,
-  cap: 6,
-} as const;
+import { SPRITE_SIZE, type TemplateName } from './templates';
 
 export type Sprite = {
   seed: number;
-  template: TemplateName;
-  /** Row-major palette indices, SPRITE_SIZE * SPRITE_SIZE entries. */
+  /** Library sprite id (also stored in products.sprite_template). */
+  template: string;
+  /** Row-major palette indices, SPRITE_SIZE * SPRITE_SIZE entries. 0 is transparent. */
   pixels: readonly number[];
-  /** Colour per palette slot; slot 0 is 'transparent'. */
+  /** Colour per palette index; index 0 is 'transparent', index 1 the outline. */
   palette: readonly string[];
 };
 
-const LABEL_COLOURS = ['#FFF3E2', '#FFB27A', '#B79CFF', '#6FE3C4', '#57C8F2', '#161E42'] as const;
-const ACCENT_COLOURS = ['#FF7A8A', '#FFB27A', '#6FE3C4', '#B79CFF', '#57C8F2', '#FFF3E2'] as const;
-const CAP_COLOURS = ['#FF7A8A', '#57C8F2', '#6FE3C4', '#FFB27A', '#B79CFF', '#A9B2D6'] as const;
+const LABEL_SLOTS = { '1': 0, '2': 1, '3': 2 } as const;
 
-type Options = {
-  seed: number;
-  /** Category accent, '#RRGGBB'. */
-  accent: string;
-  /** Use this silhouette. Otherwise one of `templates` is picked from the seed. */
-  template?: TemplateName;
-  templates?: readonly TemplateName[];
-};
+/** The art's grid with the outer outline added, as characters. Cached per art object. */
+const outlined = new WeakMap<SpriteArt, string[]>();
 
-function pick<T>(random: () => number, items: readonly T[], avoid: readonly T[] = []): T {
-  const allowed = items.filter((item) => !avoid.includes(item));
-  const pool = allowed.length > 0 ? allowed : items;
-  return pool[nextInt(random, 0, pool.length - 1)] as T;
-}
-
-/** The template a product gets when none is stored: chosen from its category by seed. */
-export function templateForSeed(seed: number, choices: readonly TemplateName[]): TemplateName {
-  const random = mulberry32(seed);
-  return pick(random, choices.length > 0 ? choices : ['box']);
-}
-
-export function generateSprite({
-  seed,
-  accent,
-  template,
-  templates: choices = [],
-}: Options): Sprite {
-  const random = mulberry32(seed);
-  // First draw: the template (kept even when a template is given, so later draws don't shift).
-  const seededTemplate = pick(random, choices.length > 0 ? choices : (['box'] as const));
-  const name = template ?? seededTemplate;
-  const { mask, labelRows } = templates[name];
-
-  const base = accent.toUpperCase();
-  const baseShade = shade(base, -0.32);
-  const label = pick(random, LABEL_COLOURS, [base]);
-  const accentColour = pick(random, ACCENT_COLOURS, [base, label]);
-  const cap = pick(random, CAP_COLOURS, [base]);
-  const splitRatio = 0.55 + random() * 0.2;
-  const labelStart = nextInt(random, labelRows[0], labelRows[1] - 1);
-  const labelEnd = Math.min(labelRows[1], labelStart + nextInt(random, 1, 2));
-  const accentCount = nextInt(random, 0, 2);
-
+function outlineGrid(art: SpriteArt): string[] {
+  const hit = outlined.get(art);
+  if (hit) return hit;
   const size = SPRITE_SIZE;
-  const pixels = new Array<number>(size * size).fill(Pixel.empty);
-  const at = (x: number, y: number) => mask[y]?.[x] ?? '.';
-
+  const at = (x: number, y: number) =>
+    x < 0 || y < 0 || x >= size || y >= size ? '.' : (art.rows[y]?.[x] ?? '.');
+  const solid = (x: number, y: number) => {
+    const char = at(x, y);
+    return char !== '.' && char !== 'o';
+  };
+  const grid: string[] = [];
   for (let y = 0; y < size; y += 1) {
-    const rowMask = mask[y] ?? '';
-    const bodyXs = [...rowMask].flatMap((char, x) => (char === '#' ? [x] : []));
-    const minX = bodyXs.length ? Math.min(...bodyXs) : 0;
-    const maxX = bodyXs.length ? Math.max(...bodyXs) : 0;
-    const split = minX + Math.floor((maxX - minX) * splitRatio);
+    let line = '';
     for (let x = 0; x < size; x += 1) {
       const char = at(x, y);
-      if (char === 'c') pixels[y * size + x] = Pixel.cap;
-      else if (char === '#') {
-        const inLabel = y >= labelStart && y <= labelEnd;
-        pixels[y * size + x] = inLabel ? Pixel.label : x > split ? Pixel.shade : Pixel.base;
+      const edge = solid(x - 1, y) || solid(x + 1, y) || solid(x, y - 1) || solid(x, y + 1);
+      line += char === '.' && edge ? 'o' : char;
+    }
+    grid.push(line);
+  }
+  outlined.set(art, grid);
+  return grid;
+}
+
+/** Colour of one grid character for this art and label. */
+function colourOf(art: SpriteArt, char: string, label: LabelName | undefined): string {
+  if (char === 'o') return OUTLINE;
+  if (char in LABEL_SLOTS) {
+    const ramp = LABEL_RAMPS[label ?? art.labels?.[0] ?? 'blue'];
+    return ramp[LABEL_SLOTS[char as keyof typeof LABEL_SLOTS]];
+  }
+  return art.colours?.[char] ?? ART_PALETTE[char] ?? OUTLINE;
+}
+
+/** The label colour a product gets: the matcher's choice, else one of the art's labels by seed. */
+export function labelFor(
+  art: SpriteArt,
+  seed: number,
+  preferred?: LabelName | null,
+): LabelName | undefined {
+  if (preferred) return preferred;
+  if (!art.labels || art.labels.length === 0) return undefined;
+  return art.labels[(seed >>> 0) % art.labels.length];
+}
+
+/** Builds the sprite for a library art and label. Pure; the seed is only carried along. */
+export function buildSprite(art: SpriteArt, seed: number, label?: LabelName): Sprite {
+  const grid = outlineGrid(art);
+  const palette = ['transparent', OUTLINE];
+  const indexOf = new Map<string, number>([['o', 1]]);
+  const pixels: number[] = [];
+  for (const line of grid) {
+    for (const char of line) {
+      if (char === '.') {
+        pixels.push(0);
+        continue;
       }
+      let index = indexOf.get(char);
+      if (index === undefined) {
+        const colour = colourOf(art, char, label);
+        const existing = palette.indexOf(colour);
+        index = existing >= 0 ? existing : palette.push(colour) - 1;
+        indexOf.set(char, index);
+      }
+      pixels.push(index);
     }
   }
+  return { seed, template: art.id, pixels, palette };
+}
 
-  // At most two accent pixels, inside the label stripe and away from its edges where possible.
-  const labelCells: number[] = [];
-  for (let y = labelStart; y <= labelEnd; y += 1) {
-    for (let x = 1; x < size - 1; x += 1) {
-      if (pixels[y * size + x] === Pixel.label && at(x - 1, y) === '#' && at(x + 1, y) === '#') {
-        labelCells.push(y * size + x);
-      }
-    }
-  }
-  for (let i = 0; i < accentCount && labelCells.length > 0; i += 1) {
-    const index = labelCells.splice(nextInt(random, 0, labelCells.length - 1), 1)[0];
-    if (index !== undefined) pixels[index] = Pixel.accent;
-  }
-
-  // 1px navy outline around the silhouette (outside it, so caps and rims stay visible).
-  const filled = (x: number, y: number) =>
-    x >= 0 && y >= 0 && x < size && y < size && at(x, y) !== '.';
-  for (let y = 0; y < size; y += 1) {
-    for (let x = 0; x < size; x += 1) {
-      if (filled(x, y)) continue;
-      if (filled(x - 1, y) || filled(x + 1, y) || filled(x, y - 1) || filled(x, y + 1)) {
-        pixels[y * size + x] = Pixel.outline;
-      }
-    }
-  }
-
-  return {
-    seed,
-    template: name,
-    pixels,
-    palette: ['transparent', colors.outline, base, baseShade, label, accentColour, cap],
-  };
+/** The legacy shape a product gets when none is stored: chosen from its category by seed. */
+export function templateForSeed(seed: number, choices: readonly TemplateName[]): TemplateName {
+  const random = mulberry32(seed);
+  const pool: readonly TemplateName[] = choices.length > 0 ? choices : ['box'];
+  return pool[nextInt(random, 0, pool.length - 1)] as TemplateName;
 }
 
 export type PixelRun = { x: number; y: number; width: number; colour: string };
@@ -146,8 +116,8 @@ export function spriteRuns(sprite: Sprite): PixelRun[] {
       const value = sprite.pixels[y * size + x] ?? 0;
       let end = x + 1;
       while (end < size && sprite.pixels[y * size + end] === value) end += 1;
-      if (value !== Pixel.empty) {
-        runs.push({ x, y, width: end - x, colour: sprite.palette[value] ?? colors.outline });
+      if (value !== 0) {
+        runs.push({ x, y, width: end - x, colour: sprite.palette[value] ?? OUTLINE });
       }
       x = end;
     }
@@ -155,13 +125,30 @@ export function spriteRuns(sprite: Sprite): PixelRun[] {
   return runs;
 }
 
-/** ASCII rendering of the grid, used by the snapshot tests and handy when debugging. */
+export type ColourPath = { colour: string; d: string };
+
+/**
+ * One SVG path per colour (every run of that colour as a closed rectangle), so a renderer draws
+ * a sprite with a handful of nodes instead of one rect per run.
+ */
+export function runsToPaths(runs: readonly PixelRun[]): ColourPath[] {
+  const byColour = new Map<string, string>();
+  for (const run of runs) {
+    const segment = `M${run.x} ${run.y}h${run.width}v1h-${run.width}z`;
+    byColour.set(run.colour, (byColour.get(run.colour) ?? '') + segment);
+  }
+  return [...byColour].map(([colour, d]) => ({ colour, d }));
+}
+
+/** ASCII rendering of the grid (palette index as a base-36 digit), for tests and debugging. */
 export function spriteToAscii(sprite: Sprite): string {
-  const glyph = ['.', 'o', '#', '=', 'L', '*', 'c'];
   const lines: string[] = [];
   for (let y = 0; y < SPRITE_SIZE; y += 1) {
     let line = '';
-    for (let x = 0; x < SPRITE_SIZE; x += 1) line += glyph[sprite.pixels[y * SPRITE_SIZE + x] ?? 0];
+    for (let x = 0; x < SPRITE_SIZE; x += 1) {
+      const value = sprite.pixels[y * SPRITE_SIZE + x] ?? 0;
+      line += value === 0 ? '.' : value === 1 ? 'o' : value.toString(36);
+    }
     lines.push(line);
   }
   return lines.join('\n');

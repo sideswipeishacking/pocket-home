@@ -20,7 +20,7 @@ import {
   SectionHeader,
   Segmented,
   Sheet,
-  TextField,
+  SliderField,
 } from '@/components';
 import { DatePickerSheet } from '@/components/DatePickerSheet';
 import { useDbQuery } from '@/db/useDbQuery';
@@ -210,8 +210,11 @@ export default function NutritionScreen() {
     <EmptyState
       illustration="empty-list"
       title={single ? 'Nothing logged this day' : 'Nothing logged in this period'}
-      body="Scan or pick what you eat in Use & scan; it shows up here with its nutrition."
-      action={{ label: 'Use & scan', onPress: () => router.push('/checkout') }}
+      body="Scan or pick what you eat in the scanner; it shows up here with its nutrition."
+      action={{
+        label: 'Scan food',
+        onPress: () => router.push({ pathname: '/checkout', params: { mode: 'use' } }),
+      }}
     />
   );
 
@@ -318,6 +321,18 @@ function DayEntries({ logs, meals }: { logs: FoodLog[]; meals: Meal[] }) {
 
 const TARGET_KEYS = NUTRIENTS.filter((n) => n.key !== 'energy_kj');
 
+/** Slider ranges for daily targets: wide enough for big appetites, steps a thumb can hit. */
+const TARGET_RANGES: Partial<Record<string, { max: number; step: number }>> = {
+  energy_kcal: { max: 4000, step: 50 },
+  fat: { max: 200, step: 5 },
+  saturated_fat: { max: 60, step: 1 },
+  carbs: { max: 500, step: 5 },
+  sugars: { max: 200, step: 5 },
+  fiber: { max: 80, step: 1 },
+  protein: { max: 300, step: 5 },
+  salt: { max: 15, step: 0.5 },
+};
+
 function TargetsSheet({
   visible,
   targets,
@@ -362,17 +377,25 @@ function TargetsSheet({
           testID="targets-eu"
         />
       </View>
-      {TARGET_KEYS.map((n) => (
-        <TextField
-          key={n.key}
-          label={`${n.label} (${n.unit})`}
-          value={text[n.key] ?? ''}
-          onChangeText={(v) => setText((t) => ({ ...t, [n.key]: v }))}
-          keyboardType="decimal-pad"
-          optional
-          testID={`target-${n.key}`}
-        />
-      ))}
+      {TARGET_KEYS.map((n) => {
+        const range = TARGET_RANGES[n.key] ?? { max: 300, step: 5 };
+        const current = Number((text[n.key] ?? '').replace(',', '.'));
+        return (
+          <SliderField
+            key={n.key}
+            label={n.label}
+            value={Number.isFinite(current) ? current : 0}
+            onChange={(v) => setText((t) => ({ ...t, [n.key]: v > 0 ? String(v) : '' }))}
+            min={0}
+            max={range.max}
+            step={range.step}
+            format={(v) => (v > 0 ? `${String(v).replace('.', ',')} ${n.unit}` : 'No target')}
+            ends={['None', `${range.max} ${n.unit}`]}
+            colour={colors.accent.cyan}
+            testID={`target-${n.key}`}
+          />
+        );
+      })}
       <Button label="Save targets" icon="check" onPress={save} testID="targets-save" />
       {targets ? (
         <Button

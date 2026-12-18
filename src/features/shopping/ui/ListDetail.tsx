@@ -16,6 +16,7 @@ import {
   Sheet,
   Stepper,
   Tag,
+  SliderField,
   TextField,
   ToggleRow,
 } from '@/components';
@@ -153,6 +154,7 @@ export function ListDetail({ listId, embedded = false }: { listId: string; embed
           onChange={(next) => toggle(row, next)}
           accessibilityLabel={`${itemName(row)}${checked ? ', in cart' : ''}`}
           colour={colors.accent.cyan}
+          glyph="cart"
           testID={`list-check-${itemName(row)}`}
         />
         {row.product ? (
@@ -488,14 +490,17 @@ export function ListDetail({ listId, embedded = false }: { listId: string; embed
         <AppText variant="caption" tone="secondary">
           The shop name is only a label for grouping. Pocket Home does not connect to shops.
         </AppText>
-        <TextField
-          label="Budget for this trip"
-          optional
-          value={budgetText}
-          onChangeText={setBudgetText}
-          keyboardType="decimal-pad"
-          placeholder="0,00"
-          error={budgetText && parseMoney(budgetText) === null ? 'Use an amount like 45,00' : null}
+        <SliderField
+          label="Budget for this trip (optional)"
+          value={(parseMoney(budgetText) ?? 0) / 100}
+          onChange={(euros) => setBudgetText(euros > 0 ? centsInput(Math.round(euros * 100)) : '')}
+          min={0}
+          max={300}
+          step={5}
+          format={(euros) => (euros > 0 ? formatCents(Math.round(euros * 100)) : 'No budget')}
+          ends={['None', formatCents(30000)]}
+          colour={colors.accent.peach}
+          testID="list-budget"
         />
         <Button
           label="Save"

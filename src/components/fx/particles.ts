@@ -183,6 +183,8 @@ export function makeConfetti(width: number, count: number, rand: Rand = Math.ran
 }
 
 export type ParticlePool = {
+  /** True while particles are alive: the canvas is only mounted then (no idle full-screen layer). */
+  active: boolean;
   pool: SharedValue<number[]>;
   clock: SharedValue<number>;
   palette: SharedValue<string[]>;
@@ -201,6 +203,7 @@ export function useParticlePool(capacity = CAPACITY): ParticlePool {
   const nextCustom = useRef(0);
   const stopTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const aliveUntil = useRef(0);
+  const [active, setActive] = useState(false);
 
   const frame = useFrameCallback(() => {
     'worklet';
@@ -234,11 +237,13 @@ export function useParticlePool(capacity = CAPACITY): ParticlePool {
     };
     scheduleOnUI(write, params);
     frame.setActive(true);
+    setActive(true);
     aliveUntil.current = Math.max(aliveUntil.current, Date.now() + longest + 120);
     if (stopTimer.current) clearTimeout(stopTimer.current);
     stopTimer.current = setTimeout(() => {
       frame.setActive(false);
       clock.set(Date.now()); // one last frame with everything gone
+      setActive(false);
     }, aliveUntil.current - Date.now());
   };
 
@@ -262,6 +267,7 @@ export function useParticlePool(capacity = CAPACITY): ParticlePool {
   };
 
   return {
+    active,
     pool,
     clock,
     palette,

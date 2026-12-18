@@ -1,7 +1,10 @@
-import { router, Tabs } from 'expo-router';
-import { useEffect } from 'react';
+import * as Linking from 'expo-linking';
+import { router, Tabs, usePathname } from 'expo-router';
+import { useEffect, useRef } from 'react';
+import { AppState } from 'react-native';
 
 import { PixelTabBar } from '@/components/PixelTabBar';
+import { readMeta } from '@/db/sync';
 import { useAuthStore } from '@/features/auth/session-store';
 import { useLayout } from '@/lib/useLayout';
 import { colors } from '@/theme';
@@ -9,9 +12,49 @@ import { colors } from '@/theme';
 // Today is the anchor: deep links into a tab still have Today underneath, and Back returns to it.
 export const unstable_settings = { anchor: 'today' };
 
+/** Away at least this long counts as opening the app again. */
+const REOPEN_MS = 10 * 60_000;
+
+/**
+ * "Open on the scanner" (Settings › Appearance): on launch, and when coming back after a while,
+ * the scanner opens over Today, so Back still leads home. Skipped when a link (a widget, a
+ * notification) opened the app somewhere else.
+ */
+function useOpenOnScanner() {
+  const pathname = usePathname();
+  const current = useRef(pathname);
+  useEffect(() => {
+    current.current = pathname;
+  }, [pathname]);
+  useEffect(() => {
+    const open = () => {
+      try {
+        if (readMeta('open_scanner') !== '1' || current.current === '/checkout') return;
+      } catch {
+        return;
+      }
+      router.push('/checkout');
+    };
+    void Linking.getInitialURL().then((url) => {
+      const path = url ? Linking.parse(url).path : null;
+      if (!path || path === 'today') open();
+    });
+    let leftAt = 0;
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'background') leftAt = Date.now();
+      else if (state === 'active' && leftAt > 0) {
+        if (Date.now() - leftAt >= REOPEN_MS) open();
+        leftAt = 0;
+      }
+    });
+    return () => sub.remove();
+  }, []);
+}
+
 export default function TabsLayout() {
   const { isTabletLayout } = useLayout();
   const pendingRecoveryEmail = useAuthStore((state) => state.pendingRecoveryEmail);
+  useOpenOnScanner();
 
   // A recovery email typed at sign-up: open the confirm screen, which takes the address from the
   // store and sends the code.

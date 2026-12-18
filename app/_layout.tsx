@@ -119,7 +119,7 @@ export default function RootLayout() {
                     name="permission"
                     options={{ ...stackHeader, title: 'Reminders', presentation: 'modal' }}
                   />
-                  <Stack.Screen name="checkout" options={{ ...stackHeader, title: 'Use & scan' }} />
+                  <Stack.Screen name="checkout" options={{ ...stackHeader, title: 'Scan' }} />
                   <Stack.Screen name="nutrition" options={{ ...stackHeader, title: 'Nutrition' }} />
                   <Stack.Screen name="meal/[id]" options={{ ...stackHeader, title: 'Meal' }} />
                   <Stack.Screen

@@ -87,7 +87,7 @@ export function FxLayer() {
       accessibilityElementsHidden
       importantForAccessibility="no-hide-descendants">
       {signedIn ? <PrefsBridge /> : null}
-      <ParticleCanvas {...particles} />
+      {particles.active ? <ParticleCanvas {...particles} /> : null}
       {labels.map((l) => (
         <XpLabel key={l.id} amount={l.amount} x={l.x} y={l.y} reduceMotion={reduceMotion} />
       ))}

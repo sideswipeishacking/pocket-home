@@ -19,10 +19,18 @@ export const fontAssets = {
 } as const;
 
 export type TextVariant =
-  'display' | 'title' | 'heading' | 'body' | 'bodyStrong' | 'caption' | 'numeric';
+  'display' | 'amount' | 'title' | 'heading' | 'body' | 'bodyStrong' | 'caption' | 'numeric';
 
 export const textVariants: Record<TextVariant, TextStyle> = {
   display: { fontFamily: fontFamily.pixelBold, fontSize: 28, lineHeight: 32 },
+  /** Big money and counts: the pixel face's digits (and its tiny commas) are hard to read. */
+  amount: {
+    fontSize: 40,
+    lineHeight: 46,
+    fontWeight: '800',
+    letterSpacing: -0.5,
+    fontVariant: ['tabular-nums'],
+  },
   title: { fontFamily: fontFamily.pixel, fontSize: 22, lineHeight: 28 },
   heading: { fontSize: 17, lineHeight: 22, fontWeight: '600' },
   body: { fontSize: 15, lineHeight: 21 },
@@ -37,5 +45,6 @@ export const textVariants: Record<TextVariant, TextStyle> = {
  */
 export const maxFontScale: Partial<Record<TextVariant, number>> = {
   display: 1.6,
+  amount: 1.4,
   title: 1.6,
 };

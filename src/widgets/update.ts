@@ -15,6 +15,8 @@ import { safeSnapshot, type WidgetSnapshot } from './snapshot';
 import type { IosWidgetProps } from './ios/types';
 
 let pending: ReturnType<typeof setTimeout> | null = null;
+/** What the widgets were last given: an identical update would only wake the widget extension. */
+let lastSent: string | null = null;
 
 export function scheduleWidgetUpdate(): void {
   if (pending) clearTimeout(pending);
@@ -36,6 +38,8 @@ export async function updateWidgets(): Promise<void> {
 }
 
 async function updateAndroid(snapshot: WidgetSnapshot) {
+  const sent = JSON.stringify(snapshot);
+  if (sent === lastSent) return;
   const { requestWidgetUpdate } = await import('react-native-android-widget');
   const { ANDROID_WIDGETS, renderAndroidWidget } = await import('./android/widgets');
   for (const name of ANDROID_WIDGETS) {
@@ -44,6 +48,7 @@ async function updateAndroid(snapshot: WidgetSnapshot) {
       renderWidget: (info) => renderAndroidWidget(name, snapshot, info.width, info.height),
     });
   }
+  lastSent = sent;
 }
 
 function folder(path: string): Directory {
@@ -58,11 +63,14 @@ async function updateIos(snapshot: WidgetSnapshot) {
   if (!dir.exists) dir.create({ intermediates: true, idempotent: true });
 
   const productById = new Map(queryProducts().map((p) => [p.id, p]));
+  const usedSprites = new Set<string>();
   const alertImage = (productId: string): string | null => {
     const product = productById.get(productId);
     const sprite = product ? resolveSprite(product) : null;
     if (!sprite) return null;
-    const file = new File(dir, `sprite-${sprite.key.replace(/[^a-zA-Z0-9]/g, '_')}-96.png`);
+    const name = `sprite-${sprite.key.replace(/[^a-zA-Z0-9]/g, '_')}-96.png`;
+    usedSprites.add(name);
+    const file = new File(dir, name);
     if (!file.exists) {
       file.create({ overwrite: true });
       file.write(encodeSpritePng(sprite.sprite, 96));
@@ -105,6 +113,23 @@ async function updateIos(snapshot: WidgetSnapshot) {
       })),
     ),
   };
+  const sent = JSON.stringify(props);
+  if (sent === lastSent) return;
   today.updateSnapshot(props);
   rooms.updateSnapshot(props);
+  lastSent = sent;
+  removeUnusedSprites(dir, usedSprites);
+}
+
+/** Product images the widgets no longer show (renamed art, products back in stock). */
+function removeUnusedSprites(dir: Directory, used: ReadonlySet<string>) {
+  try {
+    for (const entry of dir.list()) {
+      if (entry instanceof File && entry.name.startsWith('sprite-') && !used.has(entry.name)) {
+        entry.delete();
+      }
+    }
+  } catch {
+    // Housekeeping only: a file in use or a listing error just waits for the next update.
+  }
 }

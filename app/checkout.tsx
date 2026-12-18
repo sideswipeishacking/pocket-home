@@ -1,6 +1,8 @@
 /**
- * Quick checkout: scan a barcode (or pick from a list) and tap how much was used. The camera keeps
- * running, so a whole meal is scan, tap, scan, tap. Everything used goes into the active meal.
+ * Scan & go, both ways. "Used it": scan a barcode (or pick from a list) and tap how much was used;
+ * everything used goes into the active meal. "Bought it": scan and tap +1/+2/+3/+6 to add packs,
+ * and a barcode Open Food Facts knows is added in one tap too. The camera keeps running, so a
+ * whole meal or a whole shopping bag is scan, tap, scan, tap. The chosen side is remembered.
  */
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import { Image } from 'expo-image';
@@ -15,13 +17,16 @@ import {
   ListRow,
   PixelIcon,
   Screen,
+  Segmented,
   Sheet,
   StateBadge,
   TextField,
 } from '@/components';
 import { fx } from '@/components/fx';
+import { haptic } from '@/components/fx/prefs';
+import { readMeta, writeMeta } from '@/db/sync';
 import { useDbQuery } from '@/db/useDbQuery';
-import type { Product } from '@/db/schema';
+import type { Product, StockItem } from '@/db/schema';
 import { lookupBarcode, validGtin, type ProductInfo } from '@/features/food/off';
 import {
   finishMeal,
@@ -37,7 +42,8 @@ import {
 } from '@/features/food/repo';
 import { ProductThumb } from '@/features/food/ui/ProductThumb';
 import { UsePanel } from '@/features/food/ui/UsePanel';
-import { findByBarcode } from '@/features/inventory/repo';
+import { findByBarcode, queryProducts } from '@/features/inventory/repo';
+import { AddPanel, QuickAddNew } from '@/features/inventory/ui/AddPanel';
 import { useLayout } from '@/lib/useLayout';
 import { stackHeader } from '@/lib/stackHeader';
 import { colors, radius, space, touchTarget } from '@/theme';
@@ -50,8 +56,23 @@ type Found =
 
 const BARCODES = ['ean13', 'ean8', 'upc_a', 'upc_e', 'code128', 'itf14'] as const;
 
+type Mode = 'use' | 'add';
+const MODE_KEY = 'scan_mode';
+const MODES: { value: Mode; label: string }[] = [
+  { value: 'use', label: 'I used it' },
+  { value: 'add', label: 'I bought it' },
+];
+
+function storedMode(): Mode {
+  try {
+    return readMeta(MODE_KEY) === 'add' ? 'add' : 'use';
+  } catch {
+    return 'use';
+  }
+}
+
 export default function Checkout() {
-  const params = useLocalSearchParams<{ mealType?: string; productId?: string }>();
+  const params = useLocalSearchParams<{ mealType?: string; productId?: string; mode?: string }>();
   const { isTabletLayout } = useLayout();
   const [permission, requestPermission] = useCameraPermissions();
   const [found, setFound] = useState<Found>(
@@ -61,7 +82,24 @@ export default function Checkout() {
   const [query, setQuery] = useState('');
   const [typed, setTyped] = useState('');
   const [typedError, setTypedError] = useState<string | null>(null);
-  const [last, setLast] = useState<{ summary: string; result: ConsumeResult } | null>(null);
+  const [mode, setModeState] = useState<Mode>(() =>
+    params.mode === 'add' || params.mode === 'use'
+      ? params.mode
+      : params.mealType || params.productId
+        ? 'use'
+        : storedMode(),
+  );
+  const setMode = (next: Mode) => {
+    setModeState(next);
+    try {
+      writeMeta(MODE_KEY, next);
+    } catch {
+      // Signed out: the choice still holds on this screen.
+    }
+  };
+  const [last, setLast] = useState<{ summary: string; undo: () => void; note?: string } | null>(
+    null,
+  );
   const [count, setCount] = useState(0);
   const lastCode = useRef<{ code: string; at: number } | null>(null);
   const meal = useActiveMeal((s) => s.meal);
@@ -78,11 +116,14 @@ export default function Checkout() {
     return () => clearTimeout(t);
   }, [last]);
 
-  const data = useDbQuery(() => ({ usable: usableProducts() }), ['products', 'stock_items'], []);
+  const data = useDbQuery(
+    () => ({ usable: usableProducts(), products: queryProducts() }),
+    ['products', 'stock_items'],
+    [],
+  );
+  // Any known product, also one with nothing in stock yet (that is what "I bought it" is for).
   const product: Product | null =
-    found.kind === 'product'
-      ? (data.usable.find((u) => u.product.id === found.productId)?.product ?? null)
-      : null;
+    found.kind === 'product' ? (data.products.find((p) => p.id === found.productId) ?? null) : null;
   const item = useMemo(
     () => (product ? pickStockItem(product.id) : null),
     // Re-pick after every use (stock changed).
@@ -119,18 +160,38 @@ export default function Checkout() {
       return;
     if (found.kind === 'looking') return;
     lastCode.current = { code, at: now };
+    haptic('light');
     void handleCode(code);
   };
 
   const onUsed = (result: ConsumeResult, summary: string) => {
-    setLast({ result, summary });
+    setLast({
+      summary,
+      undo: result.undo,
+      note: result.shortfall > 0 ? ' (more than was in stock)' : undefined,
+    });
     setCount((n) => n + 1);
     // Ready for the next scan; the same code can be scanned again right away.
     lastCode.current = null;
     setFound({ kind: 'none' });
   };
 
-  const filtered = data.usable.filter((u) => {
+  const onAdded = (result: { undo: () => void }, summary: string) => {
+    setLast({ summary, undo: result.undo });
+    setCount((n) => n + 1);
+    lastCode.current = null;
+    setFound({ kind: 'none' });
+  };
+
+  // Using needs something in stock; buying can be anything you have had before.
+  const pickable: { product: Product; item: { state: StockItem['state'] } | null }[] =
+    mode === 'add'
+      ? data.products.map((p) => ({
+          product: p,
+          item: data.usable.find((u) => u.product.id === p.id)?.item ?? null,
+        }))
+      : data.usable;
+  const filtered = pickable.filter((u) => {
     const q = query.trim().toLowerCase();
     if (!q) return true;
     return [u.product.name, u.product.brand, u.product.full_name]
@@ -269,7 +330,17 @@ export default function Checkout() {
   if (found.kind === 'product' && product) {
     panel = (
       <Card testID="checkout-found">
-        <UsePanel product={product} item={item} mealTitle={meal?.title} onUsed={onUsed} />
+        {mode === 'add' ? (
+          <AddPanel key={product.id} product={product} onAdded={onAdded} />
+        ) : (
+          <UsePanel
+            key={product.id}
+            product={product}
+            item={item}
+            mealTitle={meal?.title}
+            onUsed={onUsed}
+          />
+        )}
         <Button
           label="Scan something else"
           variant="ghost"
@@ -282,6 +353,26 @@ export default function Checkout() {
       <Card>
         <AppText variant="heading">{`Barcode ${found.code}`}</AppText>
         <AppText tone="secondary">Not in your home yet. Asking Open Food Facts…</AppText>
+      </Card>
+    );
+  } else if (found.kind === 'unknown' && found.info) {
+    const code = found.code;
+    panel = (
+      <Card testID="checkout-unknown">
+        <QuickAddNew
+          key={code}
+          code={code}
+          info={found.info}
+          onAdded={onAdded}
+          onMoreDetails={() =>
+            router.push({ pathname: '/item/new', params: { barcode: code, returnTo: 'checkout' } })
+          }
+        />
+        <Button
+          label="Scan something else"
+          variant="ghost"
+          onPress={() => setFound({ kind: 'none' })}
+        />
       </Card>
     );
   } else if (found.kind === 'unknown') {
@@ -335,14 +426,14 @@ export default function Checkout() {
     <View style={styles.undo} accessibilityLiveRegion="polite">
       <PixelIcon name="check" size={16} color={colors.accent.mint} />
       <AppText variant="bodyStrong" style={styles.flex} numberOfLines={2}>
-        {`${last.summary}${last.result.shortfall > 0 ? ' (more than was in stock)' : ''}`}
+        {`${last.summary}${last.note ?? ''}`}
       </AppText>
       <Button
         label="Undo"
         variant="ghost"
         fullWidth={false}
         onPress={() => {
-          last.result.undo();
+          last.undo();
           setLast(null);
           setCount((n) => n + 1);
         }}
@@ -357,11 +448,19 @@ export default function Checkout() {
       {panel ?? (
         <Card>
           <View style={styles.idle}>
-            <PixelIcon name="scan" size={28} color={colors.accent.cyan} />
+            <PixelIcon
+              name={mode === 'add' ? 'cart' : 'scan'}
+              size={28}
+              color={mode === 'add' ? colors.accent.peach : colors.accent.cyan}
+            />
             <View style={styles.flex}>
-              <AppText variant="heading">Scan what you use</AppText>
+              <AppText variant="heading">
+                {mode === 'add' ? 'Scan what you bought' : 'Scan what you use'}
+              </AppText>
               <AppText variant="caption" tone="secondary">
-                Then tap how much: the stock goes down and food goes into your nutrition.
+                {mode === 'add'
+                  ? 'Then tap +1, +2, +3 or +6: the packs go where the product usually lives.'
+                  : 'Then tap how much: the stock goes down and food goes into your nutrition.'}
               </AppText>
             </View>
           </View>
@@ -380,8 +479,9 @@ export default function Checkout() {
 
   return (
     <Screen edges={['left', 'right', 'bottom']} testID="checkout-screen">
-      <Stack.Screen options={{ ...stackHeader, title: 'Use & scan' }} />
-      {mealBar}
+      <Stack.Screen options={{ ...stackHeader, title: 'Scan' }} />
+      <Segmented label="What happened?" options={MODES} value={mode} onChange={setMode} />
+      {mode === 'use' ? mealBar : null}
       {isTabletLayout ? (
         <View style={styles.columns}>
           <View style={styles.col}>{camera}</View>
@@ -393,7 +493,10 @@ export default function Checkout() {
           {side}
         </>
       )}
-      <Sheet visible={searching} title="What did you use?" onClose={() => setSearching(false)}>
+      <Sheet
+        visible={searching}
+        title={mode === 'add' ? 'What did you buy?' : 'What did you use?'}
+        onClose={() => setSearching(false)}>
         <TextField
           label="Search"
           value={query}
@@ -412,7 +515,7 @@ export default function Checkout() {
             title={p.name}
             subtitle={[p.brand, p.pack_size].filter(Boolean).join(' · ') || null}
             leading={<ProductThumb product={p} size={40} />}
-            trailing={<StateBadge state={i.state} compact />}
+            trailing={i ? <StateBadge state={i.state} compact /> : null}
             onPress={() => {
               setSearching(false);
               setQuery('');

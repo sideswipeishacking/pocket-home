@@ -18,3 +18,4 @@ export { Stepper } from './Stepper';
 export { SyncPill } from './SyncPill';
 export { ToggleRow } from './ToggleRow';
 export { TimeInput } from './TimeInput';
+export { SliderField } from './SliderField';

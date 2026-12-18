@@ -43,7 +43,25 @@ const roomImages: Record<string, ImageWidgetSource> = {
 const levelColour = { out: C.danger, low: C.peach, forecast: C.cyan } as const;
 const levelWord = { out: 'Out', low: 'Low', forecast: 'Soon' } as const;
 
-function Header({ title, updated }: { title: string; updated: string }) {
+/** Straight into the scanner, one tap from the home screen. */
+function ScanPill() {
+  return (
+    <FlexWidget
+      clickAction="OPEN_URI"
+      clickActionData={{ uri: 'pockethome://checkout' }}
+      accessibilityLabel="Scan a barcode"
+      style={{
+        backgroundColor: C.mint,
+        borderRadius: 12,
+        paddingHorizontal: 10,
+        paddingVertical: 4,
+      }}>
+      <TextWidget text="SCAN" style={{ fontFamily: PIXEL, fontSize: 11, color: C.bg }} />
+    </FlexWidget>
+  );
+}
+
+function Header({ title, updated, scan }: { title: string; updated: string; scan?: boolean }) {
   return (
     <FlexWidget
       style={{
@@ -53,7 +71,14 @@ function Header({ title, updated }: { title: string; updated: string }) {
         width: 'match_parent',
       }}>
       <TextWidget text={title} style={{ fontFamily: PIXEL, fontSize: 13, color: C.mint }} />
-      <TextWidget text={`Updated ${updated}`} style={{ fontSize: 11, color: C.muted }} />
+      {scan ? (
+        <FlexWidget style={{ flexDirection: 'row', alignItems: 'center', flexGap: 8 }}>
+          <TextWidget text={updated} style={{ fontSize: 11, color: C.muted }} />
+          <ScanPill />
+        </FlexWidget>
+      ) : (
+        <TextWidget text={`Updated ${updated}`} style={{ fontSize: 11, color: C.muted }} />
+      )}
     </FlexWidget>
   );
 }
@@ -216,7 +241,7 @@ export function TodayWidget({ snapshot, height }: { snapshot: WidgetSnapshot; he
     <Shell
       uri="pockethome://today"
       label={`Today. Next: ${snapshot.nextTask?.title ?? 'nothing'}. Updated ${snapshot.updated}.`}>
-      <Header title="Today" updated={snapshot.updated} />
+      <Header title="Today" updated={snapshot.updated} scan />
       <TodayBody snapshot={snapshot} alertRows={alertRowsFor(height)} />
     </Shell>
   );

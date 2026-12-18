@@ -20,6 +20,11 @@ jest.mock('expo-crypto', () => {
   };
 });
 
+// Gesture Handler's hooks (sliders) install UI-runtime bindings from its native module; the
+// library ships Jest mocks for the module and its detectors.
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+require('react-native-gesture-handler/jestSetup');
+
 // Screens and sheets read safe-area insets; the library ships a mock with fixed values.
 jest.mock(
   'react-native-safe-area-context',

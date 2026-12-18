@@ -13,6 +13,7 @@ import {
   SectionHeader,
   Segmented,
   Sheet,
+  SliderField,
   TextField,
   TimeInput,
 } from '@/components';
@@ -38,6 +39,15 @@ import { useLayout } from '@/lib/useLayout';
 import { colors, space } from '@/theme';
 
 const amountText = (l: FoodLog) => formatQuantity(l.amount, l.unit as 'g' | 'ml' | 'pcs' | 'pack');
+
+/** Slider range for changing a logged amount: up to a few times what was logged. */
+function amountRange(l: FoodLog): { min: number; max: number; step: number } {
+  if (l.unit === 'pack')
+    return { min: 0.05, max: Math.max(2, Math.ceil(l.amount * 3)), step: 0.05 };
+  if (l.unit === 'pcs') return { min: 1, max: Math.max(6, Math.ceil(l.amount * 3)), step: 1 };
+  const max = Math.max(250, Math.ceil((l.amount * 3) / 50) * 50);
+  return { min: 5, max, step: max > 1000 ? 10 : 5 };
+}
 
 export default function MealScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -134,7 +144,7 @@ export default function MealScreen() {
           label: isActive ? 'Scan more' : 'Add more',
           onPress: () => {
             resumeMeal(meal);
-            router.push('/checkout');
+            router.push({ pathname: '/checkout', params: { mode: 'use' } });
           },
         }}
       />
@@ -222,13 +232,16 @@ export default function MealScreen() {
       />
 
       <Sheet visible={!!editing} title={editing?.title ?? ''} onClose={() => setEditing(null)}>
-        <TextField
-          label={`Amount (${editing?.unit === 'pack' ? 'packs' : editing?.unit === 'pcs' ? 'pieces' : (editing?.unit ?? '')})`}
-          value={amount}
-          onChangeText={setAmount}
-          keyboardType="decimal-pad"
-          testID="meal-log-amount"
-        />
+        {editing ? (
+          <SliderField
+            label="Amount"
+            value={Number(amount.replace(',', '.')) || 0}
+            onChange={(v) => setAmount(String(v))}
+            {...amountRange(editing)}
+            format={(v) => formatQuantity(v, editing.unit as 'g' | 'ml' | 'pcs' | 'pack')}
+            testID="meal-log-amount"
+          />
+        ) : null}
         <Button
           label="Save amount"
           icon="check"

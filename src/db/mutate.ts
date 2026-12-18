@@ -31,7 +31,7 @@ export type Change =
   | { entity: SyncedEntity; op: 'local'; key: Row; values: Row };
 
 export type CommitSource = 'user' | 'refresh';
-type Listener = (source: CommitSource) => void;
+type Listener = (source: CommitSource, entities: readonly SyncedEntity[]) => void;
 const listeners = new Set<Listener>();
 
 /** Called after every commit (sync scheduling, widget and reminder refresh). */
@@ -111,5 +111,6 @@ export function commit(changes: Change[], source: CommitSource = 'user'): void {
         .run();
     }
   });
-  listeners.forEach((listener) => listener(source));
+  const entities = [...new Set(changes.map((c) => c.entity))];
+  listeners.forEach((listener) => listener(source, entities));
 }

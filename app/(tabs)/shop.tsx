@@ -14,6 +14,7 @@ import {
   Sheet,
   SyncPill,
   Tag,
+  SliderField,
   TextField,
 } from '@/components';
 import { TabHeader } from '@/components/TabHeader';
@@ -27,7 +28,7 @@ import {
   RETAILERS,
 } from '@/features/shopping/repo';
 import { ListDetail } from '@/features/shopping/ui/ListDetail';
-import { formatCents, parseMoney } from '@/lib/money';
+import { centsInput, formatCents, parseMoney } from '@/lib/money';
 import { useLayout } from '@/lib/useLayout';
 import { colors, radius, space, touchTarget } from '@/theme';
 
@@ -188,14 +189,17 @@ export default function Shop() {
             </Pressable>
           ))}
         </View>
-        <TextField
-          label="Budget"
-          optional
-          value={budget}
-          onChangeText={setBudget}
-          keyboardType="decimal-pad"
-          placeholder="0,00"
-          error={budget && parseMoney(budget) === null ? 'Use an amount like 45,00' : null}
+        <SliderField
+          label="Budget (optional)"
+          value={(parseMoney(budget) ?? 0) / 100}
+          onChange={(euros) => setBudget(euros > 0 ? centsInput(Math.round(euros * 100)) : '')}
+          min={0}
+          max={300}
+          step={5}
+          format={(euros) => (euros > 0 ? formatCents(Math.round(euros * 100)) : 'No budget')}
+          ends={['None', formatCents(30000)]}
+          colour={colors.accent.peach}
+          testID="new-list-budget"
         />
         <Button
           label="Create list"

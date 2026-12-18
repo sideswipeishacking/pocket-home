@@ -1,5 +1,5 @@
 import { AppText, Card, Screen, SectionHeader, Segmented, ToggleRow } from '@/components';
-import { readMeta } from '@/db/sync';
+import { readMeta, writeMeta } from '@/db/sync';
 import { useDbQuery } from '@/db/useDbQuery';
 import { readSettings } from '@/features/household/context';
 import { updateSettings } from '@/features/household/repo';
@@ -13,6 +13,7 @@ export default function AppearanceSettings() {
   const settings = useDbQuery(() => readSettings(currentUserId()), ['household_settings'], []);
   // The choice lives in the meta table; re-read it whenever that table changes.
   const sounds = useDbQuery(() => readMeta('sfx_enabled') !== '0', ['meta'], []);
+  const openScanner = useDbQuery(() => readMeta('open_scanner') === '1', ['meta'], []);
   const reduced = useReduceMotion();
   const canPlay = sfxAvailable();
   return (
@@ -47,6 +48,15 @@ export default function AppearanceSettings() {
             if (on) playSfx('tick');
           }}
           testID="appearance-sounds"
+        />
+      </Card>
+      <Card>
+        <ToggleRow
+          label="Open on the scanner"
+          description="Start straight in the barcode scanner (and again after 10 minutes away). Back takes you to Today."
+          value={openScanner}
+          onChange={(on) => writeMeta('open_scanner', on ? '1' : '0')}
+          testID="appearance-open-scanner"
         />
       </Card>
       <Card>
