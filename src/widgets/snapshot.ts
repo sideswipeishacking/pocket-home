@@ -13,6 +13,7 @@ import {
   summariseRooms,
 } from '@/features/inventory/repo';
 import { readMeta } from '@/db/sync';
+import { featureOn } from '@/features/modules/useFeatures';
 import { resolveSprite } from '@/sprites/product-sprite';
 import { spriteSvg } from '@/sprites/png';
 
@@ -98,7 +99,7 @@ export function buildSnapshot(now = new Date()): WidgetSnapshot {
           reason: airing.reason,
         }
       : null,
-    alerts: unique.slice(0, 6),
+    alerts: featureOn('today.running_low') ? unique.slice(0, 6) : [],
     counts: {
       items: totals.length,
       low: totals.filter((t) => t.state === 'low').length,

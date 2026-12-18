@@ -24,6 +24,7 @@ import { AnimatedCheck } from '@/components/fx';
 import type { ListItemState } from '@/db/schema';
 import { useDbQuery } from '@/db/useDbQuery';
 import { queryProducts } from '@/features/inventory/repo';
+import { useFeatures } from '@/features/modules/useFeatures';
 import { normalise } from '@/features/receipts/match';
 import {
   addListItems,
@@ -49,6 +50,7 @@ import { colors, radius, space, touchTarget } from '@/theme';
 type TripTab = 'planned' | 'cart' | 'subs';
 
 export function ListDetail({ listId, embedded = false }: { listId: string; embedded?: boolean }) {
+  const pricesOn = useFeatures().on['shop.prices'];
   const data = useDbQuery(
     () => {
       const list = queryList(listId);
@@ -130,9 +132,9 @@ export function ListDetail({ listId, embedded = false }: { listId: string; embed
     const parts: string[] = [];
     parts.push(row.item.exact_brand ? 'Exact brand' : 'Any brand');
     if (row.item.quantity !== 1) parts.push(`× ${row.item.quantity}`);
-    if (row.item.est_price_cents !== null)
+    if (pricesOn && row.item.est_price_cents !== null)
       parts.push(`planned ${formatCents(row.item.est_price_cents)}`);
-    if (row.item.actual_price_cents !== null)
+    if (pricesOn && row.item.actual_price_cents !== null)
       parts.push(`paid ${formatCents(row.item.actual_price_cents)}`);
     if (row.item.state === 'substituted' && row.item.substitute_text)
       parts.push(`→ ${row.item.substitute_text}`);
@@ -207,43 +209,47 @@ export function ListDetail({ listId, embedded = false }: { listId: string; embed
           }}
         />
       </View>
-      <View style={styles.money}>
-        <View style={styles.moneyBox}>
-          <AppText variant="caption" tone="secondary">
-            Budget
-          </AppText>
-          <AppText variant="title">
-            {list.budget_cents !== null ? formatCents(list.budget_cents) : '—'}
-          </AppText>
-        </View>
-        <View style={styles.moneyBox}>
-          <View style={styles.headRow}>
-            <AppText variant="caption" tone="secondary">
-              {shopping ? 'In cart' : 'Planned'}
-            </AppText>
-            <Tag label="Estimate" tone="info" />
+      {pricesOn ? (
+        <>
+          <View style={styles.money}>
+            <View style={styles.moneyBox}>
+              <AppText variant="caption" tone="secondary">
+                Budget
+              </AppText>
+              <AppText variant="title">
+                {list.budget_cents !== null ? formatCents(list.budget_cents) : '—'}
+              </AppText>
+            </View>
+            <View style={styles.moneyBox}>
+              <View style={styles.headRow}>
+                <AppText variant="caption" tone="secondary">
+                  {shopping ? 'In cart' : 'Planned'}
+                </AppText>
+                <Tag label="Estimate" tone="info" />
+              </View>
+              <AppText
+                variant="title"
+                tone={
+                  list.budget_cents !== null &&
+                  (shopping ? cartEstimate : plannedEstimate).cents > list.budget_cents
+                    ? 'danger'
+                    : 'primary'
+                }>
+                {formatCents((shopping ? cartEstimate : plannedEstimate).cents)}
+              </AppText>
+              {(shopping ? cartEstimate : plannedEstimate).unpriced > 0 ? (
+                <AppText
+                  variant="caption"
+                  tone="secondary">{`${(shopping ? cartEstimate : plannedEstimate).unpriced} without a price`}</AppText>
+              ) : null}
+            </View>
           </View>
-          <AppText
-            variant="title"
-            tone={
-              list.budget_cents !== null &&
-              (shopping ? cartEstimate : plannedEstimate).cents > list.budget_cents
-                ? 'danger'
-                : 'primary'
-            }>
-            {formatCents((shopping ? cartEstimate : plannedEstimate).cents)}
+          <AppText variant="caption" tone="secondary">
+            Prices are the ones you typed or last paid on your own receipts. Nothing is fetched from
+            shops.
           </AppText>
-          {(shopping ? cartEstimate : plannedEstimate).unpriced > 0 ? (
-            <AppText
-              variant="caption"
-              tone="secondary">{`${(shopping ? cartEstimate : plannedEstimate).unpriced} without a price`}</AppText>
-          ) : null}
-        </View>
-      </View>
-      <AppText variant="caption" tone="secondary">
-        Prices are the ones you typed or last paid on your own receipts. Nothing is fetched from
-        shops.
-      </AppText>
+        </>
+      ) : null}
     </Card>
   );
 
@@ -401,16 +407,18 @@ export function ListDetail({ listId, embedded = false }: { listId: string; embed
         {editing ? (
           <>
             <Stepper label="Amount" value={qty} min={0.25} step={1} onChange={setQty} />
-            <TextField
-              label="Planned price each"
-              optional
-              value={price}
-              onChangeText={setPrice}
-              keyboardType="decimal-pad"
-              placeholder="0,00"
-              error={price && parseMoney(price) === null ? 'Use a price like 1,89' : null}
-            />
-            {shopping || editing.item.state !== 'planned' ? (
+            {pricesOn ? (
+              <TextField
+                label="Planned price each"
+                optional
+                value={price}
+                onChangeText={setPrice}
+                keyboardType="decimal-pad"
+                placeholder="0,00"
+                error={price && parseMoney(price) === null ? 'Use a price like 1,89' : null}
+              />
+            ) : null}
+            {pricesOn && (shopping || editing.item.state !== 'planned') ? (
               <TextField
                 label="Actual price each"
                 optional
@@ -490,18 +498,22 @@ export function ListDetail({ listId, embedded = false }: { listId: string; embed
         <AppText variant="caption" tone="secondary">
           The shop name is only a label for grouping. Pocket Home does not connect to shops.
         </AppText>
-        <SliderField
-          label="Budget for this trip (optional)"
-          value={(parseMoney(budgetText) ?? 0) / 100}
-          onChange={(euros) => setBudgetText(euros > 0 ? centsInput(Math.round(euros * 100)) : '')}
-          min={0}
-          max={300}
-          step={5}
-          format={(euros) => (euros > 0 ? formatCents(Math.round(euros * 100)) : 'No budget')}
-          ends={['None', formatCents(30000)]}
-          colour={colors.accent.peach}
-          testID="list-budget"
-        />
+        {pricesOn ? (
+          <SliderField
+            label="Budget for this trip (optional)"
+            value={(parseMoney(budgetText) ?? 0) / 100}
+            onChange={(euros) =>
+              setBudgetText(euros > 0 ? centsInput(Math.round(euros * 100)) : '')
+            }
+            min={0}
+            max={300}
+            step={5}
+            format={(euros) => (euros > 0 ? formatCents(Math.round(euros * 100)) : 'No budget')}
+            ends={['None', formatCents(30000)]}
+            colour={colors.accent.peach}
+            testID="list-budget"
+          />
+        ) : null}
         <Button
           label="Save"
           icon="check"

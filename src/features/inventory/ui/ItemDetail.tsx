@@ -33,6 +33,7 @@ import { UsePanel } from '@/features/food/ui/UsePanel';
 import { parsePackSize } from '@/features/food/units';
 import { categoryFor, type CategoryKey } from '@/features/inventory/categories';
 import { forecast, forecastText } from '@/features/inventory/forecast';
+import { useFeatures } from '@/features/modules/useFeatures';
 import {
   breadcrumb,
   correctStock,
@@ -70,6 +71,7 @@ type Panel = null | 'move' | 'correct' | 'open' | 'min' | 'edit' | 'use';
 
 export function ItemDetail({ itemId }: { itemId: string }) {
   const { isTabletLayout } = useLayout();
+  const shopOn = useFeatures().on.shop;
   const [panel, setPanel] = useState<Panel>(null);
   const [message, setMessage] = useState<{ tone: 'success' | 'warning'; text: string } | null>(
     null,
@@ -308,23 +310,25 @@ export function ItemDetail({ itemId }: { itemId: string }) {
   const more = (
     <>
       <View style={styles.grid}>
-        <View style={styles.cell}>
-          <Button
-            label="Add to list"
-            icon="cart"
-            variant="secondary"
-            onPress={() => {
-              const { added } = addProductToDefaultList(product.id);
-              setMessage({
-                tone: 'success',
-                text: added
-                  ? 'Added to your shopping list. Stock is unchanged.'
-                  : 'Already on your shopping list.',
-              });
-            }}
-            testID="item-add-to-list"
-          />
-        </View>
+        {shopOn ? (
+          <View style={styles.cell}>
+            <Button
+              label="Add to list"
+              icon="cart"
+              variant="secondary"
+              onPress={() => {
+                const { added } = addProductToDefaultList(product.id);
+                setMessage({
+                  tone: 'success',
+                  text: added
+                    ? 'Added to your shopping list. Stock is unchanged.'
+                    : 'Already on your shopping list.',
+                });
+              }}
+              testID="item-add-to-list"
+            />
+          </View>
+        ) : null}
         <View style={styles.cell}>
           <Button
             label="Edit details"

@@ -37,6 +37,7 @@ import { fractionText } from '@/features/inventory/stock-state';
 import { LocationPicker } from '@/features/inventory/ui/LocationPicker';
 import { ProductForm, type ProductFields } from '@/features/inventory/ui/ProductForm';
 import { saveLabelPhoto } from '@/features/receipts/images';
+import { featureOn, useFeatures } from '@/features/modules/useFeatures';
 import { useLayout } from '@/lib/useLayout';
 import { RoomTile, SpriteView } from '@/sprites';
 import { colors, radius, space } from '@/theme';
@@ -85,6 +86,9 @@ export default function AddItem() {
   const scanned = useRef(false);
 
   const location: Location | null = locations.find((l) => l.id === locationId) ?? null;
+  const features = useFeatures();
+  const photosOn = features.on['scan.photos'];
+  const shownMode: Mode = mode === 'photo' && !photosOn ? 'manual' : mode;
 
   const handleBarcode = async (raw: string) => {
     const code = raw.trim();
@@ -104,6 +108,16 @@ export default function AddItem() {
     }
     setExisting(null);
     setFields((f) => ({ ...f, barcode: code }));
+    if (!featureOn('scan.lookup')) {
+      // Lookups are off: the barcode stays on the phone.
+      setNotice(
+        featureOn('scan.photos')
+          ? `Barcode ${code} saved. Photograph the front and back, or type the details.`
+          : `Barcode ${code} saved. Type the name and details.`,
+      );
+      setMode(featureOn('scan.photos') ? 'photo' : 'manual');
+      return;
+    }
     setBusy('lookup');
     setNotice(`Barcode ${code}: asking Open Food Facts…`);
     const result = await lookupBarcode(code);
@@ -133,15 +147,17 @@ export default function AddItem() {
         ? ' It has no nutrition values: photograph the back to add them.'
         : '';
       setNotice(`Found “${p.fullName}” in Open Food Facts. Check the details, then save.${gaps}`);
-      setMode(p.nutrition ? 'manual' : 'photo');
+      setMode(p.nutrition || !featureOn('scan.photos') ? 'manual' : 'photo');
       return;
     }
     setNotice(
       result.status === 'not_found'
-        ? `Barcode ${code} isn’t in Open Food Facts. Photograph the front and back once: the phone reads the label, you check it.`
-        : `${result.message} Photograph the front and back instead, or try again later.`,
+        ? featureOn('scan.photos')
+          ? `Barcode ${code} isn’t in Open Food Facts. Photograph the front and back once: the phone reads the label, you check it.`
+          : `Barcode ${code} isn’t in Open Food Facts. Type the name and details.`
+        : `${result.message} ${featureOn('scan.photos') ? 'Photograph the front and back instead, or try again later.' : 'Type the details, or try again later.'}`,
     );
-    setMode('photo');
+    setMode(featureOn('scan.photos') ? 'photo' : 'manual');
   };
 
   const onScan = (result: BarcodeScanningResult) => {
@@ -266,16 +282,16 @@ export default function AddItem() {
         label="How to add"
         options={[
           { value: 'scan', label: 'Scan barcode' },
-          { value: 'photo', label: 'Photos' },
+          ...(photosOn ? [{ value: 'photo' as const, label: 'Photos' }] : []),
           { value: 'manual', label: 'Type it' },
         ]}
-        value={mode}
+        value={shownMode}
         onChange={(m) => {
           scanned.current = false;
           setMode(m);
         }}
       />
-      {mode === 'scan' ? (
+      {shownMode === 'scan' ? (
         permission?.granted ? (
           <View style={styles.camera}>
             <CameraView
@@ -306,7 +322,7 @@ export default function AddItem() {
           </View>
         )
       ) : null}
-      {mode === 'photo' ? (
+      {shownMode === 'photo' ? (
         <View style={styles.gap}>
           <View style={styles.pair}>
             {(['front', 'back'] as const).map((side) => (

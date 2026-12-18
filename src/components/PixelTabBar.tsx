@@ -26,7 +26,11 @@ const icons: Record<string, PixelIconName> = {
   money: 'money',
 };
 
-type Props = BottomTabBarProps & { orientation: 'bottom' | 'rail' };
+type Props = BottomTabBarProps & {
+  orientation: 'bottom' | 'rail';
+  /** Tabs turned off in Customize: their screens stay reachable by link, not in the bar. */
+  hidden?: readonly string[];
+};
 
 /** The scanner is one tap from every tab: it sits in the bar after this many tabs. */
 const SCAN_AFTER = 2;
@@ -112,9 +116,13 @@ export function PixelTabBar({
   navigateToTab,
   insets,
   orientation,
+  hidden = [],
 }: Props) {
   const rail = orientation === 'rail';
   const reduceMotion = useReduceMotion();
+  const visible = state.routes.filter((r) => !hidden.includes(r.name));
+  // After Today and Home, or at the end when fewer tabs are left.
+  const scanAt = Math.min(SCAN_AFTER, visible.length);
   return (
     <View
       accessibilityRole="tablist"
@@ -128,8 +136,8 @@ export function PixelTabBar({
               paddingRight: insets.right,
             },
       ]}>
-      {state.routes.map((route, index) => {
-        const focused = index === state.index;
+      {visible.map((route, index) => {
+        const focused = route.key === state.routes[state.index]?.key;
         const options = descriptors[route.key]?.options;
         const label = typeof options?.title === 'string' ? options.title : route.name;
         const tint = focused ? colors.accent.cyan : colors.text.secondary;
@@ -145,13 +153,13 @@ export function PixelTabBar({
 
         return (
           <Fragment key={route.key}>
-            {index === SCAN_AFTER ? <ScanButton rail={rail} /> : null}
+            {index === scanAt ? <ScanButton rail={rail} /> : null}
             <Pressable
               onPress={onPress}
               onLongPress={() => emitter.emit({ type: 'tabLongPress', target: route.key })}
               accessibilityRole="tab"
               aria-selected={focused}
-              accessibilityLabel={`${label}, tab ${index + 1} of ${state.routes.length}`}
+              accessibilityLabel={`${label}, tab ${index + 1} of ${visible.length}`}
               testID={`tab-${route.name}`}
               style={rail ? styles.railItem : styles.bottomItem}>
               <View
@@ -179,6 +187,7 @@ export function PixelTabBar({
           </Fragment>
         );
       })}
+      {scanAt === visible.length ? <ScanButton rail={rail} /> : null}
     </View>
   );
 }

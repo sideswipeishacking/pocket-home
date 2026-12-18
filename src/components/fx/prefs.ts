@@ -7,13 +7,23 @@ import { useSyncExternalStore } from 'react';
 import { Platform } from 'react-native';
 import { useReducedMotion } from 'react-native-reanimated';
 
-type Prefs = { reduceMotion: boolean | null; xpEnabled: boolean };
-let prefs: Prefs = { reduceMotion: null, xpEnabled: true };
+type Prefs = {
+  reduceMotion: boolean | null;
+  xpEnabled: boolean;
+  /** Customize › Vibration. */
+  haptics: boolean;
+  /** Customize › Celebrations: confetti and pixel bursts. */
+  celebrations: boolean;
+};
+const DEFAULTS: Prefs = { reduceMotion: null, xpEnabled: true, haptics: true, celebrations: true };
+let prefs: Prefs = DEFAULTS;
+
+export const DEFAULT_FX_PREFS: Readonly<Prefs> = DEFAULTS;
 const listeners = new Set<() => void>();
 
 export function setFxPrefs(next: Partial<Prefs>) {
   const merged = { ...prefs, ...next };
-  if (merged.reduceMotion === prefs.reduceMotion && merged.xpEnabled === prefs.xpEnabled) return;
+  if ((Object.keys(merged) as (keyof Prefs)[]).every((k) => merged[k] === prefs[k])) return;
   prefs = merged;
   listeners.forEach((l) => l());
 }
@@ -40,7 +50,7 @@ export function useFxReduceMotion(): boolean {
 
 /** One haptic per meaningful moment. Silent on web and where unsupported. */
 export function haptic(kind: 'light' | 'medium' | 'success' | 'selection') {
-  if (Platform.OS === 'web') return;
+  if (Platform.OS === 'web' || !prefs.haptics) return;
   const run =
     kind === 'success'
       ? Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success)

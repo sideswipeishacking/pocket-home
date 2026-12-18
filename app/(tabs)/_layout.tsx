@@ -6,6 +6,7 @@ import { AppState } from 'react-native';
 import { PixelTabBar } from '@/components/PixelTabBar';
 import { readMeta } from '@/db/sync';
 import { useAuthStore } from '@/features/auth/session-store';
+import { useFeatures } from '@/features/modules/useFeatures';
 import { useLayout } from '@/lib/useLayout';
 import { colors } from '@/theme';
 
@@ -16,7 +17,7 @@ export const unstable_settings = { anchor: 'today' };
 const REOPEN_MS = 10 * 60_000;
 
 /**
- * "Open on the scanner" (Settings › Appearance): on launch, and when coming back after a while,
+ * "Open on the scanner" (Settings › Customize): on launch, and when coming back after a while,
  * the scanner opens over Today, so Back still leads home. Skipped when a link (a widget, a
  * notification) opened the app somewhere else.
  */
@@ -54,6 +55,8 @@ function useOpenOnScanner() {
 export default function TabsLayout() {
   const { isTabletLayout } = useLayout();
   const pendingRecoveryEmail = useAuthStore((state) => state.pendingRecoveryEmail);
+  const { on } = useFeatures();
+  const hidden = (['food', 'shop', 'money'] as const).filter((tab) => !on[tab]);
   useOpenOnScanner();
 
   // A recovery email typed at sign-up: open the confirm screen, which takes the address from the
@@ -66,7 +69,7 @@ export default function TabsLayout() {
     <Tabs
       backBehavior="initialRoute"
       tabBar={(props) => (
-        <PixelTabBar {...props} orientation={isTabletLayout ? 'rail' : 'bottom'} />
+        <PixelTabBar {...props} orientation={isTabletLayout ? 'rail' : 'bottom'} hidden={hidden} />
       )}
       screenOptions={{
         headerShown: false,

@@ -16,6 +16,7 @@ const pages: {
     | '/settings/alerts'
     | '/settings/locations'
     | '/settings/appearance'
+    | '/settings/features'
     | '/settings/data'
     | '/settings/reading'
     | '/tasks';
@@ -24,6 +25,13 @@ const pages: {
   icon: PixelIconName;
   colour: string;
 }[] = [
+  {
+    href: '/settings/features',
+    title: 'Customize',
+    subtitle: 'Choose the pages, sections and numbers you see',
+    icon: 'eye',
+    colour: colors.accent.mint,
+  },
   {
     href: '/settings/alerts',
     title: 'Reminders & alerts',
@@ -62,7 +70,7 @@ const pages: {
   {
     href: '/settings/appearance',
     title: 'Appearance',
-    subtitle: 'Reduced motion, XP',
+    subtitle: 'Reduced motion, text size',
     icon: 'star',
     colour: colors.accent.mint,
   },

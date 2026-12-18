@@ -154,7 +154,10 @@ create table location_art (
 );
 `;
 
-const migrations: string[] = [v1, v2, v3];
+/** v4: what each person chose to see (server 20261218120000). */
+const v4 = `alter table household_settings add column preferences text;`;
+
+const migrations: string[] = [v1, v2, v3, v4];
 
 export function migrate(db: SQLiteDatabase): void {
   const row = db.getFirstSync<{ user_version: number }>('pragma user_version');

@@ -12,7 +12,10 @@ import type { Product, StockItem } from '@/db/schema';
 import { quantityText } from '@/features/inventory/stock-state';
 import { colors, radius, space, touchTarget } from '@/theme';
 
-import { energyKcal, formatNutrient, scaleNutrition } from '../nutrition';
+import { nutrientSummary } from '@/features/modules/features';
+import { useFeatures } from '@/features/modules/useFeatures';
+
+import { scaleNutrition } from '../nutrition';
 import { isEdible, consumeProduct, xpForNewEntry, type ConsumeResult } from '../repo';
 import { netQuantity, resolveAmount, type UseUnit } from '../use-math';
 import { formatQuantity, tidy } from '../units';
@@ -177,15 +180,16 @@ export function UsePanel({ product, item, mealTitle, onUsed, testID }: Props) {
   // null: the slider shows the range's starting point until it is moved.
   const [picked, setPicked] = useState<{ unit: UseUnit; value: number } | null>(null);
   const amount = picked && picked.unit === unit ? picked.value : range.start;
-  const edible = isEdible(product);
+  const features = useFeatures();
+  // Nutrition only where food is logged and its numbers are wanted.
+  const logsFood = isEdible(product) && features.on.food;
+  const showNumbers = logsFood && features.on['food.nutrition'];
+  const edible = logsFood;
 
   const preview = (value: number, u: UseUnit) => {
-    if (!edible || !(value > 0)) return null;
+    if (!showNumbers || !(value > 0)) return null;
     const { grams } = resolveAmount(product, value, u);
-    const n = scaleNutrition(product.nutrition, grams);
-    const kcal = energyKcal(n);
-    if (kcal === undefined) return null;
-    return `${Math.round(kcal)} kcal${n?.protein !== undefined ? ` · ${formatNutrient(n.protein, 'g')} protein` : ''}`;
+    return nutrientSummary(scaleNutrition(product.nutrition, grams), features.nutrients, 2);
   };
 
   const logUse = (value: number, u: UseUnit, label: string, at?: { x: number; y: number }) => {
@@ -227,7 +231,7 @@ export function UsePanel({ product, item, mealTitle, onUsed, testID }: Props) {
               .filter(Boolean)
               .join(' · ')}
           </AppText>
-          {mealTitle && edible ? (
+          {mealTitle && edible && features.on['food.meals'] ? (
             <AppText variant="caption" style={{ color: colors.accent.mint }}>
               {`Goes into: ${mealTitle}`}
             </AppText>
@@ -278,7 +282,7 @@ export function UsePanel({ product, item, mealTitle, onUsed, testID }: Props) {
         max={range.max}
         step={range.step}
         format={(v) => formatQuantity(v, unit)}
-        hint={edible ? (preview(amount, unit) ?? 'No nutrition values yet') : undefined}
+        hint={showNumbers ? (preview(amount, unit) ?? 'No nutrition values yet') : undefined}
         testID="use-amount"
       />
       <Button
@@ -287,7 +291,7 @@ export function UsePanel({ product, item, mealTitle, onUsed, testID }: Props) {
         onPress={() => logUse(amount, unit, formatQuantity(amount, unit))}
         testID="use-custom"
       />
-      {!edible ? (
+      {!isEdible(product) && features.on.food ? (
         <View style={styles.note}>
           <PixelIcon name="info" size={12} color={colors.text.secondary} />
           <AppText variant="caption" tone="secondary" style={styles.flex}>

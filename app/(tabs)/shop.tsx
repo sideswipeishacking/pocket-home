@@ -28,6 +28,7 @@ import {
   RETAILERS,
 } from '@/features/shopping/repo';
 import { ListDetail } from '@/features/shopping/ui/ListDetail';
+import { useFeatures } from '@/features/modules/useFeatures';
 import { centsInput, formatCents, parseMoney } from '@/lib/money';
 import { useLayout } from '@/lib/useLayout';
 import { colors, radius, space, touchTarget } from '@/theme';
@@ -54,6 +55,7 @@ export default function Shop() {
   const [title, setTitle] = useState('');
   const [retailer, setRetailer] = useState<string | null>(null);
   const [budget, setBudget] = useState('');
+  const pricesOn = useFeatures().on['shop.prices'];
 
   const active = data.lists.filter((l) => l.list.state !== 'done');
   const done = data.lists.filter((l) => l.list.state === 'done').slice(0, 10);
@@ -105,7 +107,7 @@ export default function Shop() {
               <ListRow
                 key={list.id}
                 title={list.title}
-                subtitle={`${count} ${count === 1 ? 'item' : 'items'} · est. ${formatCents(est.cents)}${list.budget_cents !== null ? ` of ${formatCents(list.budget_cents)}` : ''}`}
+                subtitle={`${count} ${count === 1 ? 'item' : 'items'}${pricesOn ? ` · est. ${formatCents(est.cents)}${list.budget_cents !== null ? ` of ${formatCents(list.budget_cents)}` : ''}` : ''}`}
                 trailing={
                   list.state === 'shopping' ? <Tag label="Shopping" tone="success" /> : null
                 }
@@ -189,18 +191,20 @@ export default function Shop() {
             </Pressable>
           ))}
         </View>
-        <SliderField
-          label="Budget (optional)"
-          value={(parseMoney(budget) ?? 0) / 100}
-          onChange={(euros) => setBudget(euros > 0 ? centsInput(Math.round(euros * 100)) : '')}
-          min={0}
-          max={300}
-          step={5}
-          format={(euros) => (euros > 0 ? formatCents(Math.round(euros * 100)) : 'No budget')}
-          ends={['None', formatCents(30000)]}
-          colour={colors.accent.peach}
-          testID="new-list-budget"
-        />
+        {pricesOn ? (
+          <SliderField
+            label="Budget (optional)"
+            value={(parseMoney(budget) ?? 0) / 100}
+            onChange={(euros) => setBudget(euros > 0 ? centsInput(Math.round(euros * 100)) : '')}
+            min={0}
+            max={300}
+            step={5}
+            format={(euros) => (euros > 0 ? formatCents(Math.round(euros * 100)) : 'No budget')}
+            ends={['None', formatCents(30000)]}
+            colour={colors.accent.peach}
+            testID="new-list-budget"
+          />
+        ) : null}
         <Button
           label="Create list"
           icon="plus"

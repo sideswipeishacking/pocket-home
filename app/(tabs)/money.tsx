@@ -19,6 +19,7 @@ import {
 import { TabHeader } from '@/components/TabHeader';
 import { useDbQuery } from '@/db/useDbQuery';
 import { monthKey, monthlyHistory, queryMoney, setBudget } from '@/features/money/repo';
+import { useFeatures } from '@/features/modules/useFeatures';
 import { centsInput, formatCents, parseMoney } from '@/lib/money';
 import { useLayout } from '@/lib/useLayout';
 import { colors, radius, space } from '@/theme';
@@ -40,15 +41,21 @@ export default function Money() {
   const [month, setMonth] = useState(() => monthKey(new Date()));
   const [editing, setEditing] = useState(false);
   const [budgetText, setBudgetText] = useState('');
+  const { on } = useFeatures();
+  const budgetOn = on['money.budget'];
+  const tripBudgetOn = on['shop.prices'];
   const data = useDbQuery(
     () => ({ ...queryMoney(month), history: monthlyHistory(new Date(`${month}T12:00:00`)) }),
     ['receipts', 'budgets', 'shopping_lists'],
     [month],
   );
-  const budget = data.budget?.amount_cents ?? null;
+  const budget = budgetOn ? (data.budget?.amount_cents ?? null) : null;
   const ratio = budget ? data.spent / budget : 0;
   const isCurrent = month === monthKey(new Date());
-  const max = Math.max(1, ...data.history.map((h) => Math.max(h.spent, h.budget ?? 0)));
+  const max = Math.max(
+    1,
+    ...data.history.map((h) => Math.max(h.spent, budgetOn ? (h.budget ?? 0) : 0)),
+  );
 
   const summary = (
     <Card testID="money-summary">
@@ -89,23 +96,25 @@ export default function Money() {
               : `${formatCents(budget - data.spent)} left of ${formatCents(budget)}`}
           </AppText>
         </>
-      ) : (
+      ) : budgetOn ? (
         <AppText tone="secondary">No budget set for this month.</AppText>
-      )}
-      <Button
-        label={budget !== null ? 'Change monthly budget' : 'Set monthly budget'}
-        variant="secondary"
-        icon="edit"
-        onPress={() => {
-          setBudgetText(centsInput(budget));
-          setEditing(true);
-        }}
-        testID="money-set-budget"
-      />
+      ) : null}
+      {budgetOn ? (
+        <Button
+          label={budget !== null ? 'Change monthly budget' : 'Set monthly budget'}
+          variant="secondary"
+          icon="edit"
+          onPress={() => {
+            setBudgetText(centsInput(budget));
+            setEditing(true);
+          }}
+          testID="money-set-budget"
+        />
+      ) : null}
     </Card>
   );
 
-  const chart = (
+  const chart = !on['money.history'] ? null : (
     <Card>
       <SectionHeader title="Last 6 months" icon="calendar" iconColour={colors.accent.lilac} />
       <View
@@ -114,15 +123,15 @@ export default function Money() {
         accessibilityLabel={data.history
           .map(
             (h) =>
-              `${monthLabel(h.month)}: ${formatCents(h.spent)}${h.budget !== null ? ` of ${formatCents(h.budget)}` : ''}`,
+              `${monthLabel(h.month)}: ${formatCents(h.spent)}${budgetOn && h.budget !== null ? ` of ${formatCents(h.budget)}` : ''}`,
           )
           .join('. ')}>
         {data.history.map((h) => {
-          const over = h.budget !== null && h.spent > h.budget;
+          const over = budgetOn && h.budget !== null && h.spent > h.budget;
           return (
             <View key={h.month} style={styles.barCol}>
               <View style={styles.barTrack}>
-                {h.budget !== null ? (
+                {budgetOn && h.budget !== null ? (
                   <View style={[styles.budgetLine, { bottom: `${(h.budget / max) * 100}%` }]} />
                 ) : null}
                 <View
@@ -147,7 +156,7 @@ export default function Money() {
         })}
       </View>
       <AppText variant="caption" tone="secondary">
-        Bars: spending. Line: that month’s budget.
+        {budgetOn ? 'Bars: spending. Line: that month’s budget.' : 'Bars: spending per month.'}
       </AppText>
     </Card>
   );
@@ -177,7 +186,7 @@ export default function Money() {
               subtitle={
                 [
                   list?.title,
-                  tripBudget !== null
+                  tripBudgetOn && tripBudget !== null
                     ? `trip budget ${formatCents(tripBudget)}${over ? ' (over)' : ''}`
                     : null,
                 ]

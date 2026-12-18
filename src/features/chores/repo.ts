@@ -13,6 +13,8 @@ import {
   type ChoreOccurrence,
 } from '@/db/schema';
 import { readChores, readPrefs, readScheduleContext } from '@/features/household/context';
+import { taskKindShown } from '@/features/modules/features';
+import { readFeatures } from '@/features/modules/useFeatures';
 import { readXp } from '@/features/rewards/history';
 import type { XpSummary } from '@/features/rewards/xp';
 import { currentUserId } from '@/lib/user';
@@ -32,7 +34,10 @@ function recordKey(choreId: string, dueAt: string) {
 export function querySchedule(from: Date, to: Date): ScheduledItem[] {
   const userId = currentUserId();
   const ctx = readScheduleContext(userId);
-  const all = readChores();
+  // Task types turned off in Customize (airing, bins, weekend prep) leave Today, reminders and
+  // widgets alike.
+  const { on } = readFeatures();
+  const all = readChores().filter((c) => taskKindShown(c.kind, on));
   const byId = new Map(
     getDb()
       .select()

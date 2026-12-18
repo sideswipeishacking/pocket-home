@@ -11,7 +11,14 @@ import { AppText, PixelIcon } from '@/components';
 import type { Nutrition } from '@/db/schema';
 import { colors, radius, space } from '@/theme';
 
-import { formatNutrient, macroSplit, NUTRIENTS, type NutritionTotal } from '../nutrition';
+import {
+  formatNutrient,
+  macroSplit,
+  NUTRIENT_SHORT,
+  NUTRIENTS,
+  type NutrientKey,
+  type NutritionTotal,
+} from '../nutrition';
 import type { DayTotal } from '../periods';
 
 export const chartColors = {
@@ -108,17 +115,31 @@ export function MacroBar({ total }: { total: Pick<Nutrition, 'protein' | 'carbs'
   );
 }
 
-/** One row per nutrient: amount against the target, the bar capped at the target. */
+/** The nutrient each "of which" row belongs under. */
+const PARENT_OF: Partial<Record<NutrientKey, NutrientKey>> = {
+  saturated_fat: 'fat',
+  sugars: 'carbs',
+};
+
+/**
+ * One row per nutrient (only `keys` when given): amount against the target, the bar capped at
+ * the target. "Of which" rows are indented only under their parent.
+ */
 export function MeterList({
   total,
   targets,
+  keys,
 }: {
   total: NutritionTotal;
   targets: Nutrition | null;
+  keys?: readonly NutrientKey[];
 }) {
+  const shown = keys ? NUTRIENTS.filter((n) => keys.includes(n.key)) : NUTRIENTS;
   return (
     <View style={styles.meters}>
-      {NUTRIENTS.map((n) => {
+      {shown.map((n) => {
+        const parent = PARENT_OF[n.key];
+        const nested = !!n.sub && !!parent && shown.some((m) => m.key === parent);
         const value =
           n.key === 'energy_kcal' ? total.energy_kcal : total[n.key as keyof NutritionTotal];
         const target = targets?.[n.key];
@@ -126,10 +147,10 @@ export function MeterList({
         const ratio = v !== undefined && target ? v / target : null;
         const over = ratio !== null && ratio > 1.0001;
         return (
-          <View key={n.key} style={[styles.meterRow, n.sub ? styles.sub : null]}>
+          <View key={n.key} style={[styles.meterRow, nested ? styles.sub : null]}>
             <View style={styles.meterHead}>
-              <AppText variant={n.sub ? 'caption' : 'bodyStrong'} style={styles.flex}>
-                {n.label}
+              <AppText variant={nested ? 'caption' : 'bodyStrong'} style={styles.flex}>
+                {nested ? n.label : NUTRIENT_SHORT[n.key]}
               </AppText>
               <AppText variant="numeric" tone={over ? 'warning' : 'primary'}>
                 {`${formatNutrient(v, n.unit)}${target ? ` / ${formatNutrient(target, n.unit)}` : ''}`}

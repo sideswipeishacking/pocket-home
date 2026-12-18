@@ -20,8 +20,14 @@ import { fx } from '@/components/fx';
 import { TabHeader } from '@/components/TabHeader';
 import { useDbQuery } from '@/db/useDbQuery';
 import type { Product } from '@/db/schema';
-import { readSettings } from '@/features/household/context';
-import { formatNutrient, sumNutrition } from '@/features/food/nutrition';
+import {
+  formatNutrient,
+  nutrientUnit,
+  nutrientValue,
+  sumNutrition,
+  type NutrientKey,
+  type NutritionTotal,
+} from '@/features/food/nutrition';
 import { periodFor } from '@/features/food/periods';
 import {
   finishMeal,
@@ -41,7 +47,8 @@ import {
 import { MacroBar } from '@/features/food/ui/charts';
 import { ProductThumb } from '@/features/food/ui/ProductThumb';
 import { UsePanel } from '@/features/food/ui/UsePanel';
-import { currentUserId } from '@/lib/user';
+import { headlineNutrient, NUTRIENT_SHORT, nutrientSummary } from '@/features/modules/features';
+import { useFeatures } from '@/features/modules/useFeatures';
 import { useLayout } from '@/lib/useLayout';
 import { colors, radius, space, touchTarget } from '@/theme';
 
@@ -54,6 +61,11 @@ export default function Food() {
   const [using, setUsing] = useState<Product | null>(null);
   const [toast, setToast] = useState<{ text: string; result: ConsumeResult } | null>(null);
   const [wide, setWide] = useState(false);
+  const features = useFeatures();
+  const mealsOn = features.on['food.meals'];
+  const numbersOn = features.on['food.nutrition'];
+  const headline = numbersOn ? headlineNutrient(features.nutrients) : null;
+  const others = features.nutrients.filter((k) => k !== headline);
 
   useEffect(() => hydrateActiveMeal(), []);
   useEffect(() => {
@@ -70,10 +82,9 @@ export default function Food() {
         logs,
         meals: queryMeals(today.from, today.to),
         recent: recentProducts(8),
-        target: readSettings(currentUserId()).nutrition_targets?.energy_kcal ?? null,
       };
     },
-    ['food_logs', 'meals', 'products', 'household_settings'],
+    ['food_logs', 'meals', 'products'],
     [],
   );
   const total = sumNutrition(data.logs.map((l) => l.nutrition));
@@ -100,7 +111,7 @@ export default function Food() {
     </Pressable>
   );
 
-  const mealCard = meal ? (
+  const mealCard = !mealsOn ? null : meal ? (
     <Card testID="food-active-meal">
       <View style={styles.row}>
         <PixelIcon name="food" size={20} color={colors.accent.mint} />
@@ -171,7 +182,7 @@ export default function Food() {
   );
 
   const recent =
-    data.recent.length > 0 ? (
+    features.on['food.recent'] && data.recent.length > 0 ? (
       <View style={styles.section}>
         <SectionHeader title="Use again" icon="refresh" />
         <ScrollView
@@ -196,41 +207,54 @@ export default function Food() {
       </View>
     ) : null;
 
+  const loose = data.logs.filter((l) => !l.meal_id || !mealsOn).length;
   const today = (
     <Card testID="food-today">
       <SectionHeader
         title="Today"
         icon="flame"
-        action={{ label: 'Overview', onPress: () => router.push('/nutrition') }}
+        action={
+          numbersOn ? { label: 'Overview', onPress: () => router.push('/nutrition') } : undefined
+        }
       />
-      <View style={styles.kcalRow}>
-        <AppText style={styles.kcal}>{Math.round(total.energy_kcal).toLocaleString()}</AppText>
-        <AppText variant="heading" tone="secondary">
-          {data.target ? `/ ${Math.round(data.target).toLocaleString()} kcal` : 'kcal'}
-        </AppText>
-      </View>
-      {total.entries > 0 ? (
-        <MacroBar total={total} />
-      ) : (
-        <AppText tone="secondary">Nothing logged yet today.</AppText>
+      {headline ? (
+        <Headline total={total} nutrient={headline} limit={features.kcalLimit} />
+      ) : data.logs.length === 0 ? null : (
+        <View style={styles.kcalRow}>
+          <AppText style={styles.kcal}>{String(data.logs.length)}</AppText>
+          <AppText variant="heading" tone="secondary">
+            {data.logs.length === 1 ? 'thing eaten' : 'things eaten'}
+          </AppText>
+        </View>
       )}
-      {data.meals.map((m) => {
-        const list = data.logs.filter((l) => l.meal_id === m.id);
-        const t = sumNutrition(list.map((l) => l.nutrition));
-        return (
-          <ListRow
-            key={m.id}
-            title={m.title}
-            subtitle={`${timeOf(m.eaten_at)} · ${list.length} ${list.length === 1 ? 'item' : 'items'}`}
-            trailing={<AppText variant="numeric">{`${Math.round(t.energy_kcal)} kcal`}</AppText>}
-            onPress={() => router.push({ pathname: '/meal/[id]', params: { id: m.id } })}
-            chevron
-          />
-        );
-      })}
-      {data.logs.filter((l) => !l.meal_id).length > 0 ? (
+      {total.entries === 0 ? (
+        <AppText tone="secondary">Nothing logged yet today.</AppText>
+      ) : (
+        <>
+          {headline && others.length > 0 ? <NutrientStats total={total} keys={others} /> : null}
+          {numbersOn && features.on['food.macro_bar'] ? <MacroBar total={total} /> : null}
+        </>
+      )}
+      {mealsOn
+        ? data.meals.map((m) => {
+            const list = data.logs.filter((l) => l.meal_id === m.id);
+            const t = sumNutrition(list.map((l) => l.nutrition));
+            const figure = headline ? nutrientSummary(t, [headline], 1) : null;
+            return (
+              <ListRow
+                key={m.id}
+                title={m.title}
+                subtitle={`${timeOf(m.eaten_at)} · ${list.length} ${list.length === 1 ? 'item' : 'items'}`}
+                trailing={figure ? <AppText variant="numeric">{figure}</AppText> : undefined}
+                onPress={() => router.push({ pathname: '/meal/[id]', params: { id: m.id } })}
+                chevron
+              />
+            );
+          })
+        : null}
+      {mealsOn && loose > 0 ? (
         <AppText variant="caption" tone="secondary">
-          {`${data.logs.filter((l) => !l.meal_id).length} more outside a meal · protein ${formatNutrient(total.protein, 'g')} today`}
+          {`${loose} more outside a meal`}
         </AppText>
       ) : null}
     </Card>
@@ -256,7 +280,10 @@ export default function Food() {
 
   return (
     <Screen testID="food-screen">
-      <TabHeader title="Food" subtitle={meal ? `${mealLabel(meal.type)} open` : undefined} />
+      <TabHeader
+        title="Food"
+        subtitle={meal && mealsOn ? `${mealLabel(meal.type)} open` : undefined}
+      />
       {toastView}
       {isTabletLayout ? (
         <View style={styles.columns}>
@@ -304,8 +331,70 @@ export default function Food() {
   );
 }
 
+/** The big number of the day: the first chosen nutrient, against the limit when it is on. */
+function Headline({
+  total,
+  nutrient,
+  limit,
+}: {
+  total: NutritionTotal;
+  nutrient: NutrientKey;
+  limit: number | null;
+}) {
+  const value = nutrientValue(total, nutrient) ?? 0;
+  const unit = nutrientUnit(nutrient);
+  const isKcal = nutrient === 'energy_kcal';
+  const big = unit === 'g' ? formatNutrient(value, '').trim() : Math.round(value).toLocaleString();
+  const after =
+    isKcal && limit
+      ? `/ ${limit.toLocaleString()} kcal`
+      : unit === 'g'
+        ? `g ${NUTRIENT_SHORT[nutrient].toLowerCase()}`
+        : unit;
+  const over = isKcal && limit !== null && value > limit;
+  return (
+    <View style={styles.kcalRow}>
+      <AppText style={[styles.kcal, over ? styles.over : null]}>{big}</AppText>
+      <AppText variant="heading" tone="secondary">
+        {after}
+      </AppText>
+    </View>
+  );
+}
+
+/** The other chosen nutrients as small figures under the headline. */
+function NutrientStats({ total, keys }: { total: NutritionTotal; keys: readonly NutrientKey[] }) {
+  return (
+    <View style={styles.stats}>
+      {keys.map((k) => (
+        <View key={k} style={styles.stat}>
+          <AppText variant="bodyStrong">
+            {nutrientUnit(k) === 'g'
+              ? formatNutrient(nutrientValue(total, k), 'g')
+              : `${Math.round(nutrientValue(total, k) ?? 0).toLocaleString()} ${nutrientUnit(k)}`}
+          </AppText>
+          <AppText variant="caption" tone="secondary">
+            {NUTRIENT_SHORT[k]}
+          </AppText>
+        </View>
+      ))}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  over: { color: colors.accent.peach },
+  stats: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  stat: {
+    flexGrow: 1,
+    flexBasis: '22%',
+    minWidth: 72,
+    paddingVertical: space.xs,
+    paddingHorizontal: space.sm,
+    borderRadius: radius.chip,
+    backgroundColor: colors.bg.sunken,
+  },
   row: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   buttons: { flexDirection: 'row', gap: space.sm },
   section: { gap: space.sm },

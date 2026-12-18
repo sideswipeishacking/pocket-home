@@ -24,6 +24,19 @@ export const NUTRIENTS: readonly {
   { key: 'salt', label: 'Salt', unit: 'g' },
 ];
 
+/** Short names for chips and compact rows. */
+export const NUTRIENT_SHORT: Record<NutrientKey, string> = {
+  energy_kcal: 'Calories',
+  energy_kj: 'Kilojoules',
+  fat: 'Fat',
+  saturated_fat: 'Saturates',
+  carbs: 'Carbs',
+  sugars: 'Sugar',
+  fiber: 'Fibre',
+  protein: 'Protein',
+  salt: 'Salt',
+};
+
 /**
  * EU Reference Intakes for an average adult (Regulation (EU) No 1169/2011, Annex XIII, Part B).
  * Offered as a starting point for targets, labelled as such; never applied without the user.
@@ -135,6 +148,24 @@ export function macroSplit(
 }
 
 /** "12.5 g", "250 kcal": one decimal under 10, whole numbers above. */
+/** One nutrient of an entry or a total; energy also from kJ when only that is printed. */
+export function nutrientValue(
+  n: Nutrition | NutritionTotal | null | undefined,
+  key: NutrientKey,
+): number | undefined {
+  if (!n) return undefined;
+  if (key === 'energy_kcal' || key === 'energy_kj') {
+    const kcal = energyKcal(n as Nutrition);
+    return key === 'energy_kj' && kcal !== undefined ? kcal * KJ_PER_KCAL : kcal;
+  }
+  const v = (n as Nutrition)[key];
+  return typeof v === 'number' ? v : undefined;
+}
+
+export function nutrientUnit(key: NutrientKey): 'kcal' | 'kJ' | 'g' {
+  return NUTRIENTS.find((n) => n.key === key)?.unit ?? (key === 'energy_kj' ? 'kJ' : 'g');
+}
+
 export function formatNutrient(value: number | undefined, unit: string): string {
   if (value === undefined || Number.isNaN(value)) return '–';
   const v = Math.abs(value) < 10 ? Math.round(value * 10) / 10 : Math.round(value);

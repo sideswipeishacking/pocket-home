@@ -225,7 +225,19 @@ export const householdSettings = sqliteTable('household_settings', {
   time_zone: text('time_zone'),
   /** Optional daily nutrition targets for the overview rings. */
   nutrition_targets: json<Nutrition>('nutrition_targets'),
+  /** What the person chose to see: feature switches, overview nutrients, calorie limit. */
+  preferences: json<Preferences>('preferences'),
 });
+
+/**
+ * Stored choices about what the app shows (see src/features/modules/features.ts, which reads
+ * them). Everything missing means its default, so older rows and new features need no migration.
+ */
+export type Preferences = {
+  features?: Record<string, boolean>;
+  nutrients?: string[];
+  kcal_limit?: number | null;
+};
 
 export const schoolTimetable = sqliteTable(
   'school_timetable',

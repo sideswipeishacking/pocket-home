@@ -6,15 +6,14 @@
 import { useEffect, useEffectEvent, useState } from 'react';
 import { StyleSheet, View, useWindowDimensions } from 'react-native';
 
-import { useDbQuery } from '@/db/useDbQuery';
 import { useAuthStore } from '@/features/auth/session-store';
-import { readSettings } from '@/features/household/context';
 import { resetSfxCache } from '@/features/rewards/sfx';
 import { LevelUpCelebration } from '@/features/rewards/ui/LevelUpCelebration';
+import { useFeatures } from '@/features/modules/useFeatures';
 import { useReduceMotion } from '@/lib/motion';
-import { currentUserId } from '@/lib/user';
 
-import { setFxPrefs, subscribeFx, useFxReduceMotion, type FxEvent } from './fx';
+import { fxPrefs, setFxPrefs, subscribeFx, useFxReduceMotion, type FxEvent } from './fx';
+import { DEFAULT_FX_PREFS } from './prefs';
 import { ParticleCanvas } from './ParticleCanvas';
 import { FILL } from './motion';
 import { useParticlePool } from './particles';
@@ -24,20 +23,17 @@ type Label = { id: number; amount: number; x: number; y: number };
 const MAX_LABELS = 6;
 let nextId = 1;
 
-/** Publishes the signed-in household's motion and XP settings to the fx module. */
+/** Publishes the signed-in household's motion, XP, vibration and celebration choices to fx. */
 function PrefsBridge() {
   const reduceMotion = useReduceMotion();
-  const xpEnabled = useDbQuery(
-    () => readSettings(currentUserId()).xp_enabled,
-    ['household_settings'],
-    [],
-  );
+  const { on } = useFeatures();
+  const { xp: xpEnabled, haptics, celebrations } = on;
   useEffect(() => {
-    setFxPrefs({ reduceMotion, xpEnabled });
-  }, [reduceMotion, xpEnabled]);
+    setFxPrefs({ reduceMotion, xpEnabled, haptics, celebrations });
+  }, [reduceMotion, xpEnabled, haptics, celebrations]);
   useEffect(() => {
     resetSfxCache();
-    return () => setFxPrefs({ reduceMotion: null, xpEnabled: true });
+    return () => setFxPrefs(DEFAULT_FX_PREFS);
   }, []);
   return null;
 }
@@ -53,10 +49,12 @@ export function FxLayer() {
   const onEvent = useEffectEvent((event: FxEvent) => {
     switch (event.type) {
       case 'burst':
-        if (!reduceMotion) particles.burst(event.x, event.y, event.colour, event.count);
+        if (!reduceMotion && fxPrefs().celebrations) {
+          particles.burst(event.x, event.y, event.colour, event.count);
+        }
         break;
       case 'confetti':
-        if (!reduceMotion) particles.confetti(width);
+        if (!reduceMotion && fxPrefs().celebrations) particles.confetti(width);
         break;
       case 'xp': {
         const label: Label = {

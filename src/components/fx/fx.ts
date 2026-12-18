@@ -28,7 +28,7 @@ import { playSfx } from '@/features/rewards/sfx';
 
 import { fxPrefs, haptic } from './prefs';
 
-export { haptic, setFxPrefs, useFxReduceMotion } from './prefs';
+export { fxPrefs, haptic, setFxPrefs, useFxReduceMotion } from './prefs';
 
 export type FxEvent =
   | { type: 'burst'; x: number; y: number; colour?: string; count?: number }

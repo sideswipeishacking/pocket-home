@@ -58,6 +58,7 @@ import {
 import { readCompletedSince } from '@/features/rewards/history';
 import { DailyGreeting } from '@/features/rewards/ui/DailyGreeting';
 import { TodayHero } from '@/features/rewards/ui/TodayHero';
+import { featureOn, useFeatures } from '@/features/modules/useFeatures';
 import { useRewards } from '@/features/rewards/useRewards';
 import { XP_RULES } from '@/features/rewards/xp';
 import { addProductToDefaultList } from '@/features/shopping/repo';
@@ -92,6 +93,7 @@ export default function Today() {
   const reduceMotion = useReduceMotion();
   const isFocused = useIsFocused();
   const xp = useRewards();
+  const { on } = useFeatures();
   const user = session?.user;
   const needsRecoveryEmail = isSyntheticEmail(user?.email) && !user?.new_email;
   const [remindersOn, setRemindersOn] = useState<boolean | null>(null);
@@ -144,7 +146,7 @@ export default function Today() {
   const upcoming = open.filter((o) => o.dueAt.getTime() + o.windowMinutes * 60_000 > now.getTime());
   const next = upcoming.find((o) => !o.kind.startsWith('airing')) ?? upcoming[0] ?? null;
   const airing = data.today.filter((o) => o.kind.startsWith('airing'));
-  const showPrep = !!data.prep.preview && data.prep.items.length > 0;
+  const showPrep = on.weekend && !!data.prep.preview && data.prep.items.length > 0;
   const uniqueAlerts = data.alerts.filter(
     (a, i) => data.alerts.findIndex((b) => b.alert.product_id === a.alert.product_id) === i,
   );
@@ -169,7 +171,7 @@ export default function Today() {
     return () => setShownGreeting(null);
   }, []);
   useEffect(() => {
-    if (!isFocused || !takeGreeting()) return;
+    if (!isFocused || !featureOn('today.greeting') || !takeGreeting()) return;
     let yesterday = 0;
     try {
       const since = new Date(Date.now() - 3 * 86_400_000).toISOString();
@@ -360,15 +362,23 @@ export default function Today() {
             onPress={() =>
               router.push({ pathname: '/item/[id]', params: { id: t!.rows[0]!.item.id } })
             }
-            onLongPress={() => {
-              const { added } = addProductToDefaultList(t!.product.id);
-              setNote(
-                added
-                  ? `${t!.product.name} added to your list.`
-                  : `${t!.product.name} is already on your list.`,
-              );
-            }}
-            accessibilityHint="Opens the item. Long press adds it to the shopping list."
+            onLongPress={
+              on.shop
+                ? () => {
+                    const { added } = addProductToDefaultList(t!.product.id);
+                    setNote(
+                      added
+                        ? `${t!.product.name} added to your list.`
+                        : `${t!.product.name} is already on your list.`,
+                    );
+                  }
+                : undefined
+            }
+            accessibilityHint={
+              on.shop
+                ? 'Opens the item. Long press adds it to the shopping list.'
+                : 'Opens the item.'
+            }
           />
         ))
       )}
@@ -400,7 +410,7 @@ export default function Today() {
   );
 
   const reminderNudge =
-    remindersOn === false ? (
+    remindersOn === false && on['today.reminder_hint'] ? (
       <Pressable
         onPress={() => router.push('/permission')}
         accessibilityRole="button"
@@ -433,7 +443,7 @@ export default function Today() {
     </Card>
   ) : null;
 
-  const hero = (
+  const hero = !on['today.progress'] ? null : (
     <TodayHero
       done={doneCount}
       total={total}
@@ -464,7 +474,7 @@ export default function Today() {
               {todayList}
             </View>
             <View style={styles.col}>
-              {alertsCard}
+              {on['today.running_low'] ? alertsCard : null}
               {prepCard}
             </View>
           </View>
@@ -473,7 +483,7 @@ export default function Today() {
             {nextCard}
             {airingCard}
             {prepCard}
-            {alertsCard}
+            {on['today.running_low'] ? alertsCard : null}
             {todayList}
           </>
         )}

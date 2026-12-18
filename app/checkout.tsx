@@ -44,6 +44,7 @@ import { ProductThumb } from '@/features/food/ui/ProductThumb';
 import { UsePanel } from '@/features/food/ui/UsePanel';
 import { findByBarcode, queryProducts } from '@/features/inventory/repo';
 import { AddPanel, QuickAddNew } from '@/features/inventory/ui/AddPanel';
+import { featureOn, useFeatures } from '@/features/modules/useFeatures';
 import { useLayout } from '@/lib/useLayout';
 import { stackHeader } from '@/lib/stackHeader';
 import { colors, radius, space, touchTarget } from '@/theme';
@@ -52,7 +53,14 @@ type Found =
   | { kind: 'none' }
   | { kind: 'product'; productId: string }
   | { kind: 'looking'; code: string }
-  | { kind: 'unknown'; code: string; info: ProductInfo | null; message: string | null };
+  | {
+      kind: 'unknown';
+      code: string;
+      info: ProductInfo | null;
+      message: string | null;
+      /** Not looked up online (lookups are off). */
+      local?: boolean;
+    };
 
 const BARCODES = ['ean13', 'ean8', 'upc_a', 'upc_e', 'code128', 'itf14'] as const;
 
@@ -103,6 +111,7 @@ export default function Checkout() {
   const [count, setCount] = useState(0);
   const lastCode = useRef<{ code: string; at: number } | null>(null);
   const meal = useActiveMeal((s) => s.meal);
+  const features = useFeatures();
 
   useEffect(() => {
     hydrateActiveMeal();
@@ -139,6 +148,11 @@ export default function Checkout() {
       setFound({ kind: 'product', productId: known.id });
       return;
     }
+    if (!featureOn('scan.lookup')) {
+      // Lookups are off: nothing leaves the phone.
+      setFound({ kind: 'unknown', code, info: null, message: null, local: true });
+      return;
+    }
     setFound({ kind: 'looking', code });
     const result = await lookupBarcode(code);
     setFound({
@@ -147,7 +161,7 @@ export default function Checkout() {
       info: result.status === 'found' ? result.product : null,
       message:
         result.status === 'offline' || result.status === 'error'
-          ? `${result.message} You can still add it with photos.`
+          ? `${result.message} You can still add it${featureOn('scan.photos') ? ' with photos' : ''}.`
           : null,
     });
   }, []);
@@ -399,7 +413,11 @@ export default function Checkout() {
         ) : (
           <AppText tone="secondary">
             {found.message ??
-              `Barcode ${found.code} isn’t in Open Food Facts either. Photograph the front and back once and it’s recognised from then on.`}
+              (found.local
+                ? `Barcode ${found.code} is new to your home. Add it once and it’s recognised from then on.`
+                : features.on['scan.photos']
+                  ? `Barcode ${found.code} isn’t in Open Food Facts either. Photograph the front and back once and it’s recognised from then on.`
+                  : `Barcode ${found.code} isn’t in Open Food Facts either. Add it once and it’s recognised from then on.`)}
           </AppText>
         )}
         <Button
@@ -460,7 +478,9 @@ export default function Checkout() {
               <AppText variant="caption" tone="secondary">
                 {mode === 'add'
                   ? 'Then tap +1, +2, +3 or +6: the packs go where the product usually lives.'
-                  : 'Then tap how much: the stock goes down and food goes into your nutrition.'}
+                  : features.on.food
+                    ? 'Then tap how much: the stock goes down and food goes into your food log.'
+                    : 'Then tap how much: the stock goes down.'}
               </AppText>
             </View>
           </View>
@@ -481,7 +501,7 @@ export default function Checkout() {
     <Screen edges={['left', 'right', 'bottom']} testID="checkout-screen">
       <Stack.Screen options={{ ...stackHeader, title: 'Scan' }} />
       <Segmented label="What happened?" options={MODES} value={mode} onChange={setMode} />
-      {mode === 'use' ? mealBar : null}
+      {mode === 'use' && features.on.food && features.on['food.meals'] ? mealBar : null}
       {isTabletLayout ? (
         <View style={styles.columns}>
           <View style={styles.col}>{camera}</View>

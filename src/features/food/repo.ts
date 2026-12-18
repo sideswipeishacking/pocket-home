@@ -23,6 +23,7 @@ import {
 } from '@/db/schema';
 import { readMeta, writeMeta } from '@/db/sync';
 import { eventChanges } from '@/features/inventory/repo';
+import { featureOn } from '@/features/modules/useFeatures';
 import { currentUserId } from '@/lib/user';
 
 import { DAILY_CAPS, XP_RULES } from '@/features/rewards/xp';
@@ -225,11 +226,17 @@ export function consumeProduct(input: ConsumeInput): ConsumeResult | null {
       };
     }
   }
+  // With Food turned off, using something only changes the stock; without Meals, no meal.
+  const logFood = isEdible(product) && featureOn('food');
   const mealId =
-    input.mealId === undefined ? (useActiveMeal.getState().meal?.id ?? null) : input.mealId;
+    !logFood || !featureOn('food.meals')
+      ? null
+      : input.mealId === undefined
+        ? (useActiveMeal.getState().meal?.id ?? null)
+        : input.mealId;
   let logId: string | null = null;
-  const nutrition = isEdible(product) ? scaleNutrition(product.nutrition, grams) : null;
-  if (isEdible(product)) {
+  const nutrition = logFood ? scaleNutrition(product.nutrition, grams) : null;
+  if (logFood) {
     logId = newId();
     changes.push({
       entity: 'food_logs',

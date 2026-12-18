@@ -40,6 +40,7 @@ export const defaultSettings = (userId: string): HouseholdSettings => ({
   updated_at: new Date(0).toISOString(),
   time_zone: null,
   nutrition_targets: null,
+  preferences: null,
 });
 
 export function readPrefs(userId: string): NotificationPrefs {

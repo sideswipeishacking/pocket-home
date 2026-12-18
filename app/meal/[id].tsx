@@ -19,7 +19,15 @@ import {
 } from '@/components';
 import { useDbQuery } from '@/db/useDbQuery';
 import type { FoodLog, MealType } from '@/db/schema';
-import { energyKcal, formatNutrient, NUTRIENTS, sumNutrition } from '@/features/food/nutrition';
+import {
+  formatNutrient,
+  NUTRIENTS,
+  nutrientUnit,
+  nutrientValue,
+  sumNutrition,
+} from '@/features/food/nutrition';
+import { headlineNutrient, NUTRIENT_SHORT, nutrientSummary } from '@/features/modules/features';
+import { useFeatures } from '@/features/modules/useFeatures';
 import {
   deleteLog,
   deleteMeal,
@@ -53,6 +61,9 @@ export default function MealScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { isTabletLayout } = useLayout();
   const active = useActiveMeal((s) => s.meal);
+  const features = useFeatures();
+  const numbersOn = features.on['food.nutrition'];
+  const headline = numbersOn ? headlineNutrient(features.nutrients) : null;
   const data = useDbQuery(
     () => {
       const meal = queryMeal(id);
@@ -104,18 +115,26 @@ export default function MealScreen() {
           }}
         />
       </View>
-      <View style={styles.kcalRow}>
-        <AppText style={styles.kcal}>{Math.round(total.energy_kcal).toLocaleString()}</AppText>
-        <AppText variant="heading" tone="secondary">
-          kcal
-        </AppText>
-      </View>
-      {total.unknown > 0 ? (
+      {headline ? (
+        <View style={styles.kcalRow}>
+          <AppText style={styles.kcal}>
+            {nutrientUnit(headline) === 'g'
+              ? formatNutrient(nutrientValue(total, headline), '').trim()
+              : Math.round(nutrientValue(total, headline) ?? 0).toLocaleString()}
+          </AppText>
+          <AppText variant="heading" tone="secondary">
+            {nutrientUnit(headline) === 'g'
+              ? `g ${NUTRIENT_SHORT[headline].toLowerCase()}`
+              : nutrientUnit(headline)}
+          </AppText>
+        </View>
+      ) : null}
+      {numbersOn && total.unknown > 0 ? (
         <AppText variant="caption" tone="secondary">
           {`${total.unknown} of ${total.entries} items have no nutrition values and aren’t counted.`}
         </AppText>
       ) : null}
-      <MacroBar total={total} />
+      {numbersOn && features.on['food.macro_bar'] ? <MacroBar total={total} /> : null}
       <Segmented<MealType>
         label="Meal"
         scrollable
@@ -152,16 +171,18 @@ export default function MealScreen() {
         <AppText tone="secondary">Nothing yet. Scan or pick what you ate.</AppText>
       ) : null}
       {logs.map((l) => {
-        const kcal = energyKcal(l.nutrition);
+        const figure = headline ? nutrientSummary(l.nutrition, [headline], 1) : null;
         return (
           <ListRow
             key={l.id}
             title={l.title}
             subtitle={amountText(l)}
             trailing={
-              <AppText variant="numeric" tone={kcal === undefined ? 'secondary' : 'primary'}>
-                {kcal === undefined ? 'no data' : `${Math.round(kcal)} kcal`}
-              </AppText>
+              headline ? (
+                <AppText variant="numeric" tone={figure ? 'primary' : 'secondary'}>
+                  {figure ?? 'no data'}
+                </AppText>
+              ) : undefined
             }
             onPress={() => {
               setEditing(l);
@@ -175,10 +196,10 @@ export default function MealScreen() {
     </Card>
   );
 
-  const table = (
+  const table = numbersOn ? (
     <Card>
       <SectionHeader title="Nutrition" />
-      {NUTRIENTS.map((n) => (
+      {NUTRIENTS.filter((n) => features.nutrients.includes(n.key)).map((n) => (
         <View key={n.key} style={[styles.tr, n.sub ? styles.sub : null]}>
           <AppText variant={n.sub ? 'caption' : 'body'} style={styles.flex}>
             {n.label}
@@ -194,7 +215,7 @@ export default function MealScreen() {
         </View>
       ))}
     </Card>
-  );
+  ) : null;
 
   return (
     <Screen edges={['left', 'right', 'bottom']} testID="meal-screen">

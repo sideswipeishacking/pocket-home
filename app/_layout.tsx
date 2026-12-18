@@ -35,6 +35,7 @@ const settingsScreens = [
   ['settings/alerts', 'Reminders & alerts'],
   ['settings/locations', 'Places'],
   ['settings/appearance', 'Appearance'],
+  ['settings/features', 'Customize'],
   ['settings/data', 'Data & sync'],
   ['settings/reading', 'Photo reading'],
 ] as const;

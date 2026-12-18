@@ -24,6 +24,7 @@ import {
 import { quantityText } from '@/features/inventory/stock-state';
 import { HouseView } from '@/features/inventory/ui/HouseView';
 import { RoomCard } from '@/features/inventory/ui/RoomCard';
+import { useFeatures } from '@/features/modules/useFeatures';
 import { useLayout } from '@/lib/useLayout';
 import { SpriteView } from '@/sprites';
 import { colors, radius, space, touchTarget } from '@/theme';
@@ -32,6 +33,8 @@ const TABLES = ['stock_items', 'products', 'locations'] as const;
 
 export default function Home() {
   const { width, isTabletLayout, layout } = useLayout();
+  const { on } = useFeatures();
+  const house = on['home.house'];
   const data = useDbQuery(
     () => {
       const items = queryItems();
@@ -46,7 +49,8 @@ export default function Home() {
   const railWidth = isTabletLayout ? 96 : 0;
   const content = width - railWidth - space.xl * 2;
   const houseWidth = Math.min(560, Math.floor(content * 0.55));
-  const cardColumns = layout === 'wide' ? 2 : isTabletLayout ? 1 : 2;
+  // Without the house picture the cards get the whole width.
+  const cardColumns = layout === 'wide' || !house ? 2 : isTabletLayout ? 1 : 2;
 
   const search = (
     <Pressable
@@ -75,7 +79,7 @@ export default function Home() {
   );
 
   const lowList =
-    short.length > 0 ? (
+    on['home.running_low'] && short.length > 0 ? (
       <View style={styles.section}>
         <SectionHeader title="Running low" icon="warning" detail={`${short.length}`} />
         {short.slice(0, isTabletLayout ? 12 : 5).map((t) => (
@@ -94,7 +98,7 @@ export default function Home() {
     ) : null;
 
   const reviewList =
-    review.length > 0 ? (
+    on['home.review'] && review.length > 0 ? (
       <View style={styles.section}>
         <SectionHeader
           title="Review later"
@@ -131,6 +135,18 @@ export default function Home() {
           body="Add the places where you keep things. They sync from your account when you are online."
           action={{ label: 'Manage places', onPress: () => router.push('/settings/locations') }}
         />
+      ) : !house ? (
+        <>
+          {roomCards}
+          <Button
+            label="Add item"
+            icon="plus"
+            onPress={() => router.push('/item/new')}
+            testID="home-add-item"
+          />
+          {lowList}
+          {reviewList}
+        </>
       ) : isTabletLayout ? (
         <View style={styles.columns}>
           <View style={{ width: houseWidth }}>
