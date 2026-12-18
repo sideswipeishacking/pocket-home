@@ -123,6 +123,13 @@ export function PixelTabBar({
   const visible = state.routes.filter((r) => !hidden.includes(r.name));
   // After Today and Home, or at the end when fewer tabs are left.
   const scanAt = Math.min(SCAN_AFTER, visible.length);
+  const current = state.routes[state.index];
+  const currentHidden = current !== undefined && hidden.includes(current.name);
+  const firstVisible = visible[0]?.key;
+  useEffect(() => {
+    // A page switched off while open (here or from another phone): go to the first one left.
+    if (currentHidden && firstVisible) navigateToTab(firstVisible);
+  }, [currentHidden, firstVisible, navigateToTab]);
   return (
     <View
       accessibilityRole="tablist"

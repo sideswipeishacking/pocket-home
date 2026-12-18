@@ -1,7 +1,7 @@
 import { emptyDraft } from '@/features/recognition/label';
 
 import { draftToResult } from './label-reader';
-import { energyKcal, macroSplit, scaleNutrition, sumNutrition } from './nutrition';
+import { energyKcal, energySplit, scaleNutrition, sumNutrition } from './nutrition';
 import { mapOffProduct, shortNameFrom, validGtin } from './off';
 import { emptyExtra, mergeExtra, nutritionWarnings, productValues } from './product-info';
 import {
@@ -85,13 +85,69 @@ describe('nutrition', () => {
     expect(total.fat).toBeUndefined();
   });
 
-  it('splits energy by macro', () => {
-    expect(macroSplit({ protein: 25, carbs: 25, fat: 0 })).toEqual({
-      protein: 50,
-      carbs: 50,
-      fat: 0,
+  const ALL = [
+    'energy_kcal',
+    'fat',
+    'saturated_fat',
+    'carbs',
+    'sugars',
+    'fiber',
+    'protein',
+    'salt',
+  ] as const;
+  const shares = (parts: ReturnType<typeof energySplit>) =>
+    Object.fromEntries((parts ?? []).map((p) => [p.label, p.pct]));
+
+  it('splits calories by protein, carbs and fat', () => {
+    expect(
+      shares(energySplit({ protein: 25, carbs: 25, fat: 0 }, ['protein', 'carbs', 'fat'])),
+    ).toEqual({
+      Protein: 50,
+      Carbs: 50,
     });
-    expect(macroSplit({})).toBeNull();
+  });
+
+  it('puts calories from nutrients not chosen into the rest', () => {
+    // 10 g protein = 40 kcal, 10 g carbs = 40, 10 g fat = 90: 170 kcal.
+    const parts = energySplit({ protein: 10, carbs: 10, fat: 10 }, ['protein', 'salt']);
+    expect(parts?.map((p) => [p.key, p.pct])).toEqual([
+      ['protein', 24],
+      ['rest', 76],
+    ]);
+    expect(parts?.[1]?.grams).toBeUndefined();
+  });
+
+  it('carves sugar out of carbs and saturates out of fat when both are chosen', () => {
+    const n = { protein: 10, carbs: 30, sugars: 10, fat: 10, saturated_fat: 4 };
+    expect(energySplit(n, ALL)?.map((p) => [p.label, p.grams, p.part])).toEqual([
+      ['Protein', 10, false],
+      ['Other carbs', 20, false],
+      ['Sugar', 10, true],
+      ['Other fat', 6, false],
+      ['Saturates', 4, true],
+    ]);
+    // Sugar alone: the rest of the carbs goes to the rest.
+    expect(energySplit(n, ['sugars'])?.map((p) => p.label)).toEqual(['Sugar', 'Rest']);
+  });
+
+  it('adds up to exactly 100 percent', () => {
+    for (const n of [
+      { protein: 1, carbs: 1, fat: 1 },
+      { protein: 3.3, carbs: 7.1, sugars: 2.2, fat: 4.4, saturated_fat: 1.9 },
+    ]) {
+      const parts = energySplit(n, ALL);
+      expect(parts?.reduce((sum, p) => sum + p.pct, 0)).toBe(100);
+    }
+  });
+
+  it('copes with more sugar than carbs on a label', () => {
+    const parts = energySplit({ carbs: 5, sugars: 8 }, ['carbs', 'sugars']);
+    expect(parts?.map((p) => [p.label, p.pct])).toEqual([['Sugar', 100]]);
+  });
+
+  it('shows nothing when no chosen nutrient carries calories, and says so when values are missing', () => {
+    expect(energySplit({ protein: 10 }, ['energy_kcal', 'fiber', 'salt'])).toBeNull();
+    expect(energySplit({}, ['protein'])).toEqual([]);
   });
 });
 

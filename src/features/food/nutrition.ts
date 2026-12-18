@@ -131,20 +131,104 @@ export function sumNutrition(list: readonly (Nutrition | null | undefined)[]): N
   return total;
 }
 
-/** Share of energy from protein, carbohydrate and fat (4/4/9 kcal per gram), in percent. */
-export function macroSplit(
-  n: Pick<Nutrition, 'protein' | 'carbs' | 'fat'>,
-): { protein: number; carbs: number; fat: number } | null {
-  const p = (n.protein ?? 0) * 4;
-  const c = (n.carbs ?? 0) * 4;
-  const f = (n.fat ?? 0) * 9;
-  const sum = p + c + f;
-  if (sum <= 0) return null;
-  return {
-    protein: Math.round((p / sum) * 100),
-    carbs: Math.round((c / sum) * 100),
-    fat: Math.round((f / sum) * 100),
+/** The nutrients that can split the calories; the others carry none worth showing. */
+export const SPLIT_NUTRIENTS: readonly NutrientKey[] = [
+  'protein',
+  'carbs',
+  'sugars',
+  'fat',
+  'saturated_fat',
+];
+
+/** One block of the calorie split. Sugar wears the carbs colour, saturates the fat colour. */
+export interface EnergyPart {
+  key: 'protein' | 'carbs' | 'sugars' | 'fat' | 'saturated_fat' | 'rest';
+  family: 'protein' | 'carbs' | 'fat' | 'rest';
+  /** An "of which" part of carbs or fat (drawn striped). */
+  part: boolean;
+  label: string;
+  /** Grams in this block; none for the rest. */
+  grams?: number;
+  kcal: number;
+  /** Whole percent; the blocks add up to 100. */
+  pct: number;
+}
+
+/**
+ * Where the calories come from, split by the nutrients someone chose to see. Energy is counted
+ * from protein, carbohydrate and fat at 4, 4 and 9 kcal per gram (EU 1169/2011, Annex XIV);
+ * fibre and salt are left out. Sugar is part of the carbs and saturates part of the fat, so
+ * when both are chosen the parent shows what is left ("Other carbs"). Energy from nutrients
+ * not chosen goes into "Rest". Null when none of the chosen nutrients carries calories, an
+ * empty list when they do but nothing was recorded.
+ */
+export function energySplit(
+  n: Pick<Nutrition, 'protein' | 'carbs' | 'sugars' | 'fat' | 'saturated_fat'>,
+  chosen: readonly NutrientKey[],
+): EnergyPart[] | null {
+  const has = (key: NutrientKey) => chosen.includes(key);
+  if (!SPLIT_NUTRIENTS.some(has)) return null;
+  const protein = n.protein ?? 0;
+  const sugars = n.sugars ?? 0;
+  const carbs = Math.max(n.carbs ?? 0, sugars);
+  const saturated = n.saturated_fat ?? 0;
+  const fat = Math.max(n.fat ?? 0, saturated);
+  const total = protein * 4 + carbs * 4 + fat * 9;
+  if (total <= 0) return [];
+
+  const parts: Omit<EnergyPart, 'pct'>[] = [];
+  const add = (part: Omit<EnergyPart, 'kcal' | 'pct'>, kcalPerGram: number) => {
+    const kcal = (part.grams ?? 0) * kcalPerGram;
+    if (kcal > 0) parts.push({ ...part, kcal });
   };
+  if (has('protein'))
+    add({ key: 'protein', family: 'protein', part: false, label: 'Protein', grams: protein }, 4);
+  if (has('carbs')) {
+    const withSugar = has('sugars');
+    add(
+      {
+        key: 'carbs',
+        family: 'carbs',
+        part: false,
+        label: withSugar ? 'Other carbs' : 'Carbs',
+        grams: withSugar ? carbs - sugars : carbs,
+      },
+      4,
+    );
+  }
+  if (has('sugars'))
+    add({ key: 'sugars', family: 'carbs', part: true, label: 'Sugar', grams: sugars }, 4);
+  if (has('fat')) {
+    const withSaturates = has('saturated_fat');
+    add(
+      {
+        key: 'fat',
+        family: 'fat',
+        part: false,
+        label: withSaturates ? 'Other fat' : 'Fat',
+        grams: withSaturates ? fat - saturated : fat,
+      },
+      9,
+    );
+  }
+  if (has('saturated_fat'))
+    add(
+      { key: 'saturated_fat', family: 'fat', part: true, label: 'Saturates', grams: saturated },
+      9,
+    );
+  const rest = total - parts.reduce((sum, p) => sum + p.kcal, 0);
+  if (rest > total * 1e-6)
+    parts.push({ key: 'rest', family: 'rest', part: false, label: 'Rest', kcal: rest });
+
+  // Largest remainder, so the shown percentages add up to exactly 100.
+  const exact = parts.map((p) => (p.kcal / total) * 100);
+  const pct = exact.map(Math.floor);
+  const order = exact
+    .map((v, i) => ({ i, r: v - Math.floor(v) }))
+    .sort((a, b) => b.r - a.r || a.i - b.i);
+  const missing = 100 - pct.reduce((a, b) => a + b, 0);
+  for (let k = 0; k < missing; k++) pct[order[k % order.length]!.i]! += 1;
+  return parts.map((p, i) => ({ ...p, pct: pct[i]! }));
 }
 
 /** "12.5 g", "250 kcal": one decimal under 10, whole numbers above. */

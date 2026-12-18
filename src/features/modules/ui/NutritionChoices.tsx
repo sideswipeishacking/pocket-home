@@ -17,7 +17,7 @@ import {
   featureDef,
   type FeatureState,
 } from '../features';
-import { setFeature, setKcalLimit, setOverviewNutrients } from '../useFeatures';
+import { setFeature, setKcalLimit, toggleOverviewNutrient } from '../useFeatures';
 
 /** Chips for the nutrients in the overview. At least one stays chosen. */
 export function NutrientPicker({ chosen }: { chosen: readonly NutrientKey[] }) {
@@ -37,7 +37,7 @@ export function NutrientPicker({ chosen }: { chosen: readonly NutrientKey[] }) {
               onPress={() => {
                 if (last) return;
                 haptic('selection');
-                setOverviewNutrients(on ? chosen.filter((k) => k !== key) : [...chosen, key]);
+                toggleOverviewNutrient(key);
               }}
               style={({ pressed }) => [
                 styles.chip,

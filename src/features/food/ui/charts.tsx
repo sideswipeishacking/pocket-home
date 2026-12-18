@@ -5,17 +5,18 @@
  */
 import { useState } from 'react';
 import { Pressable, StyleSheet, View, type LayoutChangeEvent } from 'react-native';
-import Svg, { Line, Path, Rect, Text as SvgText } from 'react-native-svg';
+import Svg, { Defs, Line, Path, Pattern, Rect, Text as SvgText } from 'react-native-svg';
 
 import { AppText, PixelIcon } from '@/components';
 import type { Nutrition } from '@/db/schema';
 import { colors, radius, space } from '@/theme';
 
 import {
+  energySplit,
   formatNutrient,
-  macroSplit,
   NUTRIENT_SHORT,
   NUTRIENTS,
+  type EnergyPart,
   type NutrientKey,
   type NutritionTotal,
 } from '../nutrition';
@@ -26,87 +27,165 @@ export const chartColors = {
   carbs: '#e76624',
   fat: '#9887ef',
   energy: '#338ced',
+  /** Calories from nutrients someone didn't choose: a neutral grey, checked against the three above. */
+  rest: '#6b6b6b',
   surface: colors.bg.raised,
   grid: colors.border.subtle,
   meterTrack: colors.border.subtle,
   meterFill: colors.accent.cyan,
 } as const;
 
-const MACROS = [
-  { key: 'protein', label: 'Protein', colour: chartColors.protein },
-  { key: 'carbs', label: 'Carbs', colour: chartColors.carbs },
-  { key: 'fat', label: 'Fat', colour: chartColors.fat },
-] as const;
+const FAMILY_COLOUR: Record<EnergyPart['family'], string> = {
+  protein: chartColors.protein,
+  carbs: chartColors.carbs,
+  fat: chartColors.fat,
+  rest: chartColors.rest,
+};
+
+const BAR_HEIGHT = 28;
+const BAR_GAP = 2;
+/** The narrowest block that prints its share inside. */
+const LABEL_MIN_WIDTH = 36;
 
 function Swatch({ colour }: { colour: string }) {
   return <View style={[styles.swatch, { backgroundColor: colour }]} />;
 }
 
-/** Tall segmented bar: where the energy comes from. */
-export function MacroBar({ total }: { total: Pick<Nutrition, 'protein' | 'carbs' | 'fat'> }) {
+/**
+ * Sugar and saturates are parts of carbs and fat: they wear the same colour with 45° stripes,
+ * so colour-blind readers never have to tell more than three hues apart.
+ */
+function Stripes({ family }: { family: 'carbs' | 'fat' }) {
+  return (
+    <Pattern
+      id={`stripes-${family}`}
+      patternUnits="userSpaceOnUse"
+      width={6}
+      height={6}
+      patternTransform="rotate(45)">
+      <Rect x={0} y={0} width={6} height={6} fill={FAMILY_COLOUR[family]} />
+      <Rect x={0} y={0} width={2} height={6} fill={chartColors.surface} />
+    </Pattern>
+  );
+}
+
+function striped(p: EnergyPart): p is EnergyPart & { family: 'carbs' | 'fat' } {
+  return p.part && (p.family === 'carbs' || p.family === 'fat');
+}
+
+function partFill(p: EnergyPart): string {
+  return striped(p) ? `url(#stripes-${p.family})` : FAMILY_COLOUR[p.family];
+}
+
+function PartSwatch({ part }: { part: EnergyPart }) {
+  if (!striped(part)) return <Swatch colour={FAMILY_COLOUR[part.family]} />;
+  return (
+    <Svg width={12} height={12}>
+      <Defs>
+        <Stripes family={part.family} />
+      </Defs>
+      <Rect x={0} y={0} width={12} height={12} rx={3} fill={partFill(part)} />
+    </Svg>
+  );
+}
+
+function share(p: EnergyPart): string {
+  return p.pct === 0 ? '<1%' : `${String(p.pct)}%`;
+}
+
+/**
+ * Tall segmented bar: where the calories come from, split by the nutrients someone chose (see
+ * energySplit). A solid block wide enough prints its share; the legend names the blocks in
+ * order and gives the share only for blocks that could not print it. Nothing when none of the
+ * chosen nutrients carries calories.
+ */
+export function CalorieSplitBar({
+  total,
+  keys,
+}: {
+  total: Pick<Nutrition, 'protein' | 'carbs' | 'sugars' | 'fat' | 'saturated_fat'>;
+  keys: readonly NutrientKey[];
+}) {
   const [width, setWidth] = useState(0);
-  const split = macroSplit(total);
-  if (!split) {
+  const parts = energySplit(total, keys);
+  if (!parts) return null;
+  if (parts.length === 0) {
     return (
       <AppText variant="caption" tone="secondary">
         No protein, carbohydrate or fat values yet.
       </AppText>
     );
   }
-  const parts = MACROS.map((m) => ({ ...m, pct: split[m.key], grams: total[m.key] ?? 0 })).filter(
-    (p) => p.pct > 0,
-  );
-  const gap = 2;
-  const usable = Math.max(0, width - gap * (parts.length - 1));
+  const kcal = parts.reduce((sum, p) => sum + p.kcal, 0);
+  const usable = Math.max(0, width - BAR_GAP * (parts.length - 1));
+  const blocks: (EnergyPart & { x: number; w: number; printed: boolean })[] = [];
+  for (const p of parts) {
+    const prev = blocks.at(-1);
+    const w = (usable * p.kcal) / kcal;
+    blocks.push({
+      ...p,
+      x: prev ? prev.x + prev.w + BAR_GAP : 0,
+      w,
+      printed: !p.part && w >= LABEL_MIN_WIDTH,
+    });
+  }
+  const stripeFamilies = [...new Set(parts.filter(striped).map((p) => p.family))];
   const label = parts
-    .map((p) => `${p.label} ${p.pct}% (${formatNutrient(p.grams, 'g')})`)
+    .map(
+      (p) =>
+        `${p.label} ${share(p)}${p.grams === undefined ? '' : ` (${formatNutrient(p.grams, 'g')})`}`,
+    )
     .join(', ');
-  const blocks = parts.map((p, i) => {
-    const w = (usable * p.pct) / 100;
-    const left = parts.slice(0, i).reduce((sum, q) => sum + (usable * q.pct) / 100 + gap, 0);
-    return { ...p, w, left, first: i === 0, last: i === parts.length - 1 };
-  });
   return (
-    <View style={styles.macroWrap} accessible accessibilityLabel={`Energy from ${label}`}>
+    <View style={styles.macroWrap} accessible accessibilityLabel={`Calories from ${label}`}>
       <View onLayout={(e: LayoutChangeEvent) => setWidth(e.nativeEvent.layout.width)}>
         {width > 0 ? (
-          <Svg width={width} height={32}>
-            {blocks.map((p) => (
+          <Svg width={width} height={BAR_HEIGHT}>
+            {stripeFamilies.length > 0 ? (
+              <Defs>
+                {stripeFamilies.map((f) => (
+                  <Stripes key={f} family={f} />
+                ))}
+              </Defs>
+            ) : null}
+            {blocks.map((b) => (
               <Rect
-                key={p.key}
-                x={p.left}
+                key={b.key}
+                x={b.x}
                 y={0}
-                width={Math.max(p.w, 1)}
-                height={32}
-                rx={p.first || p.last ? 4 : 0}
-                fill={p.colour}
+                width={Math.max(b.w, 1)}
+                height={BAR_HEIGHT}
+                rx={Math.min(4, b.w / 2)}
+                fill={partFill(b)}
               />
             ))}
-            {blocks.map((p) =>
-              p.w >= 40 ? (
+            {blocks.map((b) =>
+              b.printed ? (
                 <SvgText
-                  key={`${p.key}-t`}
-                  x={p.left + p.w / 2}
-                  y={21}
+                  key={`${b.key}-t`}
+                  x={b.x + 6}
+                  y={18}
                   fontSize={12}
                   fontWeight="700"
-                  fill={colors.text.onAccent}
-                  textAnchor="middle">
-                  {`${p.pct}%`}
+                  fill={b.family === 'rest' ? colors.text.primary : colors.text.onAccent}
+                  textAnchor="start">
+                  {share(b)}
                 </SvgText>
               ) : null,
             )}
           </Svg>
         ) : (
-          <View style={{ height: 32 }} />
+          <View style={{ height: BAR_HEIGHT }} />
         )}
       </View>
       <View style={styles.legend}>
-        {MACROS.map((m) => (
-          <View key={m.key} style={styles.legendItem}>
-            <Swatch colour={m.colour} />
+        {blocks.map((b) => (
+          <View key={b.key} style={styles.legendItem}>
+            <PartSwatch part={b} />
             <AppText variant="caption">
-              {`${m.label} ${formatNutrient(total[m.key], 'g')} · ${split[m.key]}%`}
+              {`${b.label}${b.grams === undefined ? '' : ` ${formatNutrient(b.grams, 'g')}`}${
+                b.printed ? '' : ` · ${share(b)}`
+              }`}
             </AppText>
           </View>
         ))}

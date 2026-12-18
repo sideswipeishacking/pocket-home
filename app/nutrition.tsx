@@ -58,7 +58,7 @@ import {
   type PeriodKind,
 } from '@/features/food/periods';
 import { mealLabel, queryLogs, queryMeals } from '@/features/food/repo';
-import { DailyBars, DailyTable, MacroBar, MeterList } from '@/features/food/ui/charts';
+import { CalorieSplitBar, DailyBars, DailyTable, MeterList } from '@/features/food/ui/charts';
 import { stackHeader } from '@/lib/stackHeader';
 import { currentUserId } from '@/lib/user';
 import { useLayout } from '@/lib/useLayout';
@@ -193,7 +193,9 @@ export default function NutritionScreen() {
           message={`${total.unknown} of ${total.entries} entries have no nutrition values (product without data), so the numbers are lower than what was eaten.`}
         />
       ) : null}
-      {shown && features.on['food.macro_bar'] ? <MacroBar total={shown} /> : null}
+      {shown && features.on['food.macro_bar'] ? (
+        <CalorieSplitBar total={shown} keys={features.nutrients} />
+      ) : null}
     </Card>
   );
 

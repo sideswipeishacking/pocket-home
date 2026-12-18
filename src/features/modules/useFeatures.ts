@@ -77,6 +77,17 @@ export function setOverviewNutrients(keys: readonly NutrientKey[]): void {
   updateSettings({ preferences: withNutrients(settingsNow().preferences, keys) });
 }
 
+/**
+ * Ticks or unticks one nutrient, starting from what is stored now rather than what a screen last
+ * drew, so two quick taps never undo each other. The last one stays on.
+ */
+export function toggleOverviewNutrient(key: NutrientKey): void {
+  const chosen = readFeatures().nutrients;
+  const on = chosen.includes(key);
+  if (on && chosen.length === 1) return;
+  setOverviewNutrients(on ? chosen.filter((k) => k !== key) : [...chosen, key]);
+}
+
 export function setKcalLimit(limit: number): void {
   updateSettings({ preferences: withKcalLimit(settingsNow().preferences, limit) });
 }

@@ -44,7 +44,7 @@ import {
   type ConsumeResult,
   xpForNewEntry,
 } from '@/features/food/repo';
-import { MacroBar } from '@/features/food/ui/charts';
+import { CalorieSplitBar } from '@/features/food/ui/charts';
 import { ProductThumb } from '@/features/food/ui/ProductThumb';
 import { UsePanel } from '@/features/food/ui/UsePanel';
 import { headlineNutrient, NUTRIENT_SHORT, nutrientSummary } from '@/features/modules/features';
@@ -232,7 +232,9 @@ export default function Food() {
       ) : (
         <>
           {headline && others.length > 0 ? <NutrientStats total={total} keys={others} /> : null}
-          {numbersOn && features.on['food.macro_bar'] ? <MacroBar total={total} /> : null}
+          {numbersOn && features.on['food.macro_bar'] ? (
+            <CalorieSplitBar total={total} keys={features.nutrients} />
+          ) : null}
         </>
       )}
       {mealsOn

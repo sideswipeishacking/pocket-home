@@ -39,7 +39,7 @@ import {
   updateMeal,
   useActiveMeal,
 } from '@/features/food/repo';
-import { MacroBar } from '@/features/food/ui/charts';
+import { CalorieSplitBar } from '@/features/food/ui/charts';
 import { dayKey } from '@/features/food/periods';
 import { formatQuantity } from '@/features/food/units';
 import { stackHeader } from '@/lib/stackHeader';
@@ -134,7 +134,9 @@ export default function MealScreen() {
           {`${total.unknown} of ${total.entries} items have no nutrition values and aren’t counted.`}
         </AppText>
       ) : null}
-      {numbersOn && features.on['food.macro_bar'] ? <MacroBar total={total} /> : null}
+      {numbersOn && features.on['food.macro_bar'] ? (
+        <CalorieSplitBar total={total} keys={features.nutrients} />
+      ) : null}
       <Segmented<MealType>
         label="Meal"
         scrollable

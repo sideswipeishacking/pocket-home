@@ -173,8 +173,9 @@ export const FEATURES = [
   {
     id: 'food.macro_bar',
     group: 'food',
-    label: 'Fat, carbs and protein bar',
-    description: 'The coloured split of where the calories come from.',
+    label: 'Calorie split',
+    description:
+      'A coloured bar of where the calories come from, split by the protein, carbs, sugar, fat and saturates you picked.',
     parent: 'food.nutrition',
   },
   {
