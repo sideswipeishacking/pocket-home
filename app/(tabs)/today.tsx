@@ -41,6 +41,7 @@ import {
 } from '@/features/chores/repo';
 import { localTime } from '@/features/chores/rules';
 import { OccurrenceRow } from '@/features/chores/ui/OccurrenceRow';
+import { SuppliesLine } from '@/features/chores/ui/SuppliesLine';
 import { readPrefs, readScheduleContext } from '@/features/household/context';
 import { productTotals, queryItems } from '@/features/inventory/repo';
 import { permissionStatus } from '@/features/notifications/setup';
@@ -248,6 +249,7 @@ export default function Today() {
             {next.checklist.length > 0 && !next.kind.startsWith('weekend') ? (
               <AppText tone="secondary">{next.checklist.join(' · ')}</AppText>
             ) : null}
+            {next.supplies.length > 0 ? <SuppliesLine supplies={next.supplies} withButton /> : null}
             <View ref={doneButton} collapsable={false}>
               <Button
                 label={xpOn ? `Done  +${XP_RULES.task} XP` : 'Done'}

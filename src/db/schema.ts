@@ -170,7 +170,22 @@ export const chores = sqliteTable('chores', {
   rule: json<Record<string, unknown>>('rule').notNull(),
   checklist: json<string[]>('checklist').notNull(),
   sort_order: integer('sort_order').notNull().default(0),
+  /** Minutes before the due time to remind (0 = at the time). Null: at the time only. */
+  reminders: json<number[]>('reminders'),
+  /** Remind again every this many minutes after the due time until it is done. */
+  nag_minutes: integer('nag_minutes'),
+  /** Inventory items the task uses each time it is done. */
+  supplies: json<ChoreSupply[]>('supplies').notNull().default([]),
+  /** A default task the household removed (it can be brought back). */
+  removed_at: text('removed_at'),
+  /** When the task was added; null on a copy from before the column existed. */
+  created_at: text('created_at'),
 });
+
+export type SupplyUnit = 'pack' | 'g' | 'ml' | 'pcs';
+export type ChoreSupply = { product_id: string; amount: number; unit: SupplyUnit };
+/** What ticking a task off took from one stock item (given back when it is unticked). */
+export type SupplyUse = { stock_item_id: string; delta_unopened: number; delta_open: number };
 
 export const choreOccurrences = sqliteTable('chore_occurrences', {
   id: text('id').primaryKey(),
@@ -181,6 +196,8 @@ export const choreOccurrences = sqliteTable('chore_occurrences', {
   skipped_at: text('skipped_at'),
   checklist_done: json<string[]>('checklist_done').notNull(),
   snoozed_until: text('snoozed_until'),
+  /** Set while the task's items are taken out of the inventory for this occurrence. */
+  supplies_used: json<SupplyUse[]>('supplies_used'),
 });
 
 export const wasteTypes = sqliteTable('waste_types', {
@@ -305,6 +322,154 @@ export const locationArt = sqliteTable('location_art', {
   updated_at: text('updated_at').notNull(),
 });
 
+// Cars ----------------------------------------------------------------------------------------
+
+export type CarFuel =
+  | 'petrol'
+  | 'diesel'
+  | 'electric'
+  | 'hybrid'
+  | 'plugin_hybrid'
+  | 'lpg'
+  | 'cng'
+  | 'hydrogen'
+  | 'other';
+export type TyreSeason = 'summer' | 'winter' | 'allseason';
+/** One set of tyres: DOT week+year ("2321"), last measured tread, where it is stored. */
+export type TyreSet = {
+  dot?: string | null;
+  tread_mm?: number | null;
+  measured_on?: string | null;
+  stored_at?: string | null;
+};
+export type CarTyres = { on_car?: TyreSeason | null } & Partial<Record<TyreSeason, TyreSet>>;
+/** The mandatory kit and papers, ticked off by the person. */
+export type CarKit = {
+  vest?: boolean;
+  triangle?: boolean;
+  first_aid?: boolean;
+  /** Use-by month of the first-aid kit's sterile parts ('YYYY-MM'); not a legal deadline. */
+  first_aid_until?: string | null;
+  papers?: boolean;
+};
+export type CarWarranty = {
+  id: string;
+  label: string;
+  until_on: string | null;
+  until_km: number | null;
+};
+export type CarDocKind =
+  'photo' | 'registration' | 'inspection' | 'service' | 'quote' | 'insurance' | 'other';
+export type CarCostKind =
+  | 'fuel'
+  | 'charging'
+  | 'service'
+  | 'repair'
+  | 'tyres'
+  | 'insurance'
+  | 'tax'
+  | 'vignette'
+  | 'pickerl'
+  | 'parking'
+  | 'toll'
+  | 'wash'
+  | 'other';
+
+export const cars = sqliteTable('cars', {
+  id: text('id').primaryKey(),
+  user_id: text('user_id').notNull(),
+  name: text('name').notNull(),
+  plate: text('plate'),
+  make: text('make'),
+  model: text('model'),
+  vin: text('vin'),
+  first_registration: text('first_registration'),
+  category: text('category'),
+  fuel: text('fuel').$type<CarFuel>(),
+  engine_cc: integer('engine_cc'),
+  power_kw: integer('power_kw'),
+  look: json<Record<string, unknown>>('look'),
+  odometer_km: integer('odometer_km'),
+  odometer_on: text('odometer_on'),
+  /** The month punched on the current §57a sticker, 'YYYY-MM'. */
+  pickerl_due: text('pickerl_due'),
+  service_due_on: text('service_due_on'),
+  service_due_km: integer('service_due_km'),
+  service_every_months: integer('service_every_months'),
+  service_every_km: integer('service_every_km'),
+  insurer: text('insurer'),
+  policy_no: text('policy_no'),
+  /** Hauptfälligkeit: the policy's yearly renewal date. */
+  insurance_renews_on: text('insurance_renews_on'),
+  premium_cents: integer('premium_cents'),
+  premium_period: text('premium_period').$type<'year' | 'half' | 'quarter' | 'month'>(),
+  vignette_kind: text('vignette_kind').$type<'annual' | '2month' | '10day' | '1day' | 'none'>(),
+  vignette_until: text('vignette_until'),
+  plate_kind: text('plate_kind')
+    .$type<'normal' | 'wunsch' | 'wechsel'>()
+    .notNull()
+    .default('normal'),
+  wunsch_until: text('wunsch_until'),
+  plates_deposited_on: text('plates_deposited_on'),
+  tyres: json<CarTyres>('tyres').notNull().default({}),
+  kit: json<CarKit>('kit').notNull().default({}),
+  warranties: json<CarWarranty[]>('warranties').notNull().default([]),
+  notes: text('notes'),
+  sort_order: integer('sort_order').notNull().default(0),
+  archived_at: text('archived_at'),
+  created_at: text('created_at').notNull(),
+  updated_at: text('updated_at').notNull(),
+});
+
+export const carDocuments = sqliteTable('car_documents', {
+  id: text('id').primaryKey(),
+  user_id: text('user_id').notNull(),
+  car_id: text('car_id').notNull(),
+  kind: text('kind').$type<CarDocKind>().notNull(),
+  title: text('title'),
+  image_path: text('image_path'),
+  doc_date: text('doc_date'),
+  fields: json<Record<string, unknown>>('fields').notNull().default({}),
+  amount_cents: integer('amount_cents'),
+  odometer_km: integer('odometer_km'),
+  quote_id: text('quote_id'),
+  created_at: text('created_at').notNull(),
+  updated_at: text('updated_at').notNull(),
+});
+
+export const carCosts = sqliteTable('car_costs', {
+  id: text('id').primaryKey(),
+  user_id: text('user_id').notNull(),
+  car_id: text('car_id').notNull(),
+  kind: text('kind').$type<CarCostKind>().notNull(),
+  spent_on: text('spent_on').notNull(),
+  amount_cents: integer('amount_cents').notNull(),
+  odometer_km: integer('odometer_km'),
+  litres: real('litres'),
+  kwh: real('kwh'),
+  note: text('note'),
+  document_id: text('document_id'),
+  created_at: text('created_at').notNull(),
+});
+
+/** A car's deadlines (auto: worked out from its details) and own ones; car_id null = a licence. */
+export const carDeadlines = sqliteTable('car_deadlines', {
+  id: text('id').primaryKey(),
+  user_id: text('user_id').notNull(),
+  car_id: text('car_id'),
+  kind: text('kind').notNull(),
+  title: text('title').notNull(),
+  detail: text('detail'),
+  due_on: text('due_on').notNull(),
+  window_from: text('window_from'),
+  due_km: integer('due_km'),
+  remind_days: json<number[]>('remind_days').notNull().default([30, 7, 0]),
+  auto: bool('auto').notNull().default(false),
+  done_at: text('done_at'),
+  created_at: text('created_at').notNull(),
+  updated_at: text('updated_at').notNull(),
+});
+
 export const budgets = sqliteTable('budgets', {
   id: text('id').primaryKey(),
   user_id: text('user_id').notNull(),
@@ -368,6 +533,10 @@ export const syncedTables = {
   meals,
   food_logs: foodLogs,
   location_art: locationArt,
+  cars,
+  car_documents: carDocuments,
+  car_costs: carCosts,
+  car_deadlines: carDeadlines,
 } as const;
 
 export type SyncedEntity = keyof typeof syncedTables;
@@ -393,3 +562,7 @@ export type StockAlert = typeof stockAlerts.$inferSelect;
 export type Meal = typeof meals.$inferSelect;
 export type FoodLog = typeof foodLogs.$inferSelect;
 export type LocationArt = typeof locationArt.$inferSelect;
+export type Car = typeof cars.$inferSelect;
+export type CarDocument = typeof carDocuments.$inferSelect;
+export type CarCost = typeof carCosts.$inferSelect;
+export type CarDeadline = typeof carDeadlines.$inferSelect;

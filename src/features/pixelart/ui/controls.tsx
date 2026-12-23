@@ -70,11 +70,14 @@ export function Swatches({
   value,
   onChange,
   label,
+  names,
 }: {
   colours: readonly string[];
   value: string | undefined;
   onChange: (colour: string) => void;
   label: string;
+  /** Spoken names for the colours, by hex; the hex is read out when one is missing. */
+  names?: Readonly<Record<string, string>>;
 }) {
   return (
     <View style={styles.swatches} accessibilityRole="radiogroup" accessibilityLabel={label}>
@@ -86,7 +89,7 @@ export function Swatches({
             onPress={() => onChange(c)}
             accessibilityRole="radio"
             accessibilityState={{ checked: selected }}
-            accessibilityLabel={`${label} ${c}`}
+            accessibilityLabel={`${label} ${names?.[c] ?? c}`}
             hitSlop={2}
             style={({ pressed }) => [
               styles.swatch,

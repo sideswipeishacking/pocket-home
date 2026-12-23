@@ -8,6 +8,8 @@ import { AppState } from 'react-native';
 import { onCommit } from '@/db/mutate';
 import { onSynced, readMeta, writeMeta } from '@/db/sync';
 import { evaluateAlerts } from '@/features/alerts/repo';
+import { uploadPendingCarPhotos } from '@/features/car/photos';
+import { refreshCarDeadlines } from '@/features/car/repo';
 import { materialiseForPush } from '@/features/chores/repo';
 import { readPrefs, readSettings } from '@/features/household/context';
 import { updateSettings } from '@/features/household/repo';
@@ -53,6 +55,7 @@ export function refreshNow(): Promise<void> {
         if (readSettings(currentUserId()).time_zone !== tz) updateSettings({ time_zone: tz });
       });
       await step('alerts', async () => presentStockAlerts(evaluateAlerts()));
+      await step('car deadlines', () => refreshCarDeadlines());
       await step('push occurrences', () => materialiseForPush());
       await step('reminders', () => rescheduleLocal());
       await step('widgets', () => updateWidgets());
@@ -61,6 +64,7 @@ export function refreshNow(): Promise<void> {
       });
       await step('photos', async () => {
         await uploadPendingPhotos();
+        await uploadPendingCarPhotos();
         await uploadPendingLabels(
           queryProducts()
             .flatMap((p) => [p.label_image_path, p.front_image_path, p.back_image_path])

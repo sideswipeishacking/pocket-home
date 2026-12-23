@@ -14,6 +14,7 @@ import {
 } from '@/components';
 import { TabHeader } from '@/components/TabHeader';
 import { useDbQuery } from '@/db/useDbQuery';
+import { HomeCarCard } from '@/features/car/ui/HomeCarCard';
 import {
   breadcrumb,
   productTotals,
@@ -97,6 +98,8 @@ export default function Home() {
       </View>
     ) : null;
 
+  const carCard = on.car ? <HomeCarCard /> : null;
+
   const reviewList =
     on['home.review'] && review.length > 0 ? (
       <View style={styles.section}>
@@ -138,6 +141,7 @@ export default function Home() {
       ) : !house ? (
         <>
           {roomCards}
+          {carCard}
           <Button
             label="Add item"
             icon="plus"
@@ -164,6 +168,7 @@ export default function Home() {
               testID="home-add-item"
             />
             {lowList}
+            {carCard}
             {reviewList}
             {roomCards}
           </View>
@@ -180,6 +185,7 @@ export default function Home() {
             />
           </View>
           {roomCards}
+          {carCard}
           <Button
             label="Add item"
             icon="plus"

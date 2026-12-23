@@ -24,6 +24,11 @@ export const CHANNELS = {
     name: 'Waste collection',
     description: 'The evening before and the morning of a collection.',
   },
+  car: {
+    id: 'car',
+    name: 'Car',
+    description: 'Pickerl, service, insurance, vignette and tyre dates.',
+  },
   digest: {
     id: 'digest',
     name: 'Daily digest',

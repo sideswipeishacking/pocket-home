@@ -1,5 +1,5 @@
 /** Household settings and the schedule context the chore engine needs, read from the local DB. */
-import { asc, eq } from 'drizzle-orm';
+import { asc, eq, isNull } from 'drizzle-orm';
 
 import { getDb } from '@/db/client';
 import {
@@ -58,9 +58,11 @@ export function readSettings(userId: string): HouseholdSettings {
 }
 
 export function readChores(): ChoreLike[] {
+  // Removed default tasks are gone from the schedule, reminders and widgets until restored.
   return getDb()
     .select()
     .from(chores)
+    .where(isNull(chores.removed_at))
     .orderBy(asc(chores.sort_order))
     .all()
     .map((c) => ({ ...c, rule: c.rule }));

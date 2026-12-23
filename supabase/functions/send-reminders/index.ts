@@ -32,7 +32,7 @@ type Prefs = {
 
 type Message = {
   key: string;
-  channelId: 'chores' | 'stock' | 'collections' | 'digest';
+  channelId: 'chores' | 'stock' | 'collections' | 'digest' | 'car';
   categoryId?: 'chore' | 'stock' | 'collection';
   title: string;
   body: string;
@@ -124,6 +124,69 @@ function addDays(date: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+// A task's own reminders (same rules as src/features/chores/reminders.ts in the app).
+const MAX_BEFORE_MS = 7 * 86_400_000 + 3_600_000;
+const NAG_MAX = 6;
+const MAX_NAG_MS = NAG_MAX * 240 * 60_000;
+
+function reminderOffsets(reminders: unknown): number[] {
+  if (!Array.isArray(reminders)) return [0];
+  const clean = reminders.filter(
+    (m): m is number => Number.isInteger(m) && (m as number) >= 0 && (m as number) <= 43_200,
+  );
+  return [...new Set(clean)].sort((a, b) => b - a).slice(0, 8);
+}
+
+/** "in 2 hours", "at 18:30", "tomorrow at 10:00", "on 2027-01-09 at 10:00". */
+function dueIn(due: Date, at: Date, tz: string): string {
+  const d = parts(due, tz);
+  const a = parts(at, tz);
+  const mins = Math.round((due.getTime() - at.getTime()) / 60_000);
+  if (d.date === a.date) {
+    if (mins < 60) return `in ${mins} min`;
+    return mins % 60 === 0 ? `in ${mins / 60} hour${mins === 60 ? '' : 's'}` : `at ${d.time}`;
+  }
+  if (d.date === addDays(a.date, 1)) return `tomorrow at ${d.time}`;
+  return `on ${d.date} at ${d.time}`;
+}
+
+// Car dates (same wording as reminderText in src/features/car/status.ts in the app). The phone
+// keeps car_deadlines current; the server only reads them.
+const CAR_REMINDER_MINUTES = 9 * 60;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+function dayText(date: string): string {
+  return `${Number(date.slice(8, 10))} ${MONTHS[Number(date.slice(5, 7)) - 1]} ${date.slice(0, 4)}`;
+}
+
+function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(`${to}T12:00:00Z`) - Date.parse(`${from}T12:00:00Z`)) / 86_400_000);
+}
+
+function carReminderText(
+  d: { title: string; detail: string | null; due_on: string; window_from: string | null },
+  on: string,
+): { title: string; body: string } {
+  const days = daysBetween(on, d.due_on);
+  const body = d.detail ?? `Due ${dayText(d.due_on)}.`;
+  if (d.window_from && on === d.window_from && days > 14) {
+    return {
+      title: `${d.title}: can be done from today`,
+      body: `Due by ${dayText(d.due_on)}. ${body}`,
+    };
+  }
+  if (days < 0) return { title: `${d.title}: was due ${dayText(d.due_on)}`, body };
+  const when =
+    days === 0
+      ? 'today'
+      : days === 1
+        ? 'tomorrow'
+        : days <= 60
+          ? `in ${days} days`
+          : `on ${dayText(d.due_on)}`;
+  return { title: `${d.title}: ${when}`, body };
+}
+
 /** Due now, or held back by quiet hours or work hours that have just ended. */
 function isDue(at: Date, now: Date, prefs: Prefs, tz: string, work: Work): boolean {
   const age = now.getTime() - at.getTime();
@@ -208,7 +271,7 @@ Deno.serve(async (req) => {
     if (tokens.length === 0 && !dryRun) continue;
     const { data: settings } = await admin
       .from('household_settings')
-      .select('time_zone, travel_offset_minutes')
+      .select('time_zone, travel_offset_minutes, preferences')
       .eq('user_id', userId)
       .maybeSingle();
     const tz = (settings?.time_zone as string | null) ?? 'Europe/Vienna';
@@ -235,17 +298,36 @@ Deno.serve(async (req) => {
 
     // Chores and collections -----------------------------------------------------------------
     if (prefs.chores_enabled || prefs.collection_reminder_enabled) {
-      const since = new Date(now.getTime() - DEFERRED_MS).toISOString();
+      // Reminders before the due time reach up to a week ahead; "until done" repeats up to a
+      // day after it.
+      const earliest = new Date(now.getTime() - DEFERRED_MS - MAX_NAG_MS).toISOString();
       const { data: occs } = await admin
         .from('chore_occurrences')
         .select(
-          'id, chore_id, due_at, snoozed_until, completed_at, skipped_at, chores!inner(title, kind, is_active, checklist, window_minutes)',
+          'id, chore_id, due_at, snoozed_until, completed_at, skipped_at, chores!inner(title, kind, is_active, checklist, window_minutes, reminders, nag_minutes, removed_at, supplies)',
         )
         .eq('user_id', userId)
         .is('completed_at', null)
         .is('skipped_at', null)
-        .or(`due_at.gte.${since},snoozed_until.gte.${since}`)
-        .lte('due_at', now.toISOString());
+        .or(`due_at.gte.${earliest},snoozed_until.gte.${earliest}`)
+        .lte('due_at', new Date(now.getTime() + MAX_BEFORE_MS).toISOString());
+      // Names of the inventory items the tasks need, for "Needs: …".
+      const supplyIds = new Set<string>();
+      for (const occ of occs ?? []) {
+        const c = (Array.isArray(occ.chores) ? occ.chores[0] : occ.chores) as {
+          supplies?: { product_id?: string }[];
+        } | null;
+        for (const s of c?.supplies ?? []) if (s.product_id) supplyIds.add(s.product_id);
+      }
+      const productNames = new Map<string, string>();
+      if (supplyIds.size > 0) {
+        const { data: named } = await admin
+          .from('products')
+          .select('id, name')
+          .eq('user_id', userId)
+          .in('id', [...supplyIds]);
+        for (const p of named ?? []) productNames.set(p.id as string, p.name as string);
+      }
       for (const occ of occs ?? []) {
         const chore = (Array.isArray(occ.chores) ? occ.chores[0] : occ.chores) as {
           title: string;
@@ -253,13 +335,18 @@ Deno.serve(async (req) => {
           is_active: boolean;
           checklist: string[];
           window_minutes: number;
+          reminders: number[] | null;
+          nag_minutes: number | null;
+          removed_at: string | null;
+          supplies: { product_id: string }[] | null;
         };
-        if (!chore?.is_active) continue;
-        const at = new Date(occ.snoozed_until ?? occ.due_at);
-        if (!isDue(at, now, prefs, tz, work)) continue;
-        const local = parts(new Date(occ.due_at), tz);
-        const key = occ.snoozed_until ? `${occ.id}:snooze:${occ.snoozed_until}` : occ.id;
+        if (!chore?.is_active || chore.removed_at) continue;
+        const due = new Date(occ.due_at);
+        const local = parts(due, tz);
         if (chore.kind === 'collection') {
+          const at = new Date(occ.snoozed_until ?? occ.due_at);
+          if (!isDue(at, now, prefs, tz, work)) continue;
+          const key = occ.snoozed_until ? `${occ.id}:snooze:${occ.snoozed_until}` : occ.id;
           if (!prefs.collection_reminder_enabled) continue;
           const evening = minutes(local.time) >= 12 * 60;
           const date = evening ? addDays(local.date, 1) : local.date;
@@ -295,17 +382,77 @@ Deno.serve(async (req) => {
           continue;
         }
         if (!prefs.chores_enabled) continue;
-        const end = parts(
-          new Date(new Date(occ.due_at).getTime() + chore.window_minutes * 60_000),
-          tz,
-        ).time;
+        const end = parts(new Date(due.getTime() + chore.window_minutes * 60_000), tz).time;
+        const needs = (chore.supplies ?? [])
+          .map((s) => productNames.get(s.product_id))
+          .filter((n): n is string => !!n);
+        const body = `${local.time}–${end}${chore.checklist?.length ? `. ${chore.checklist.join(', ')}.` : '. Scheduled in your Pocket Home tasks.'}${
+          needs.length > 0 ? ` Needs: ${needs.join(', ')}.` : ''
+        }`;
+        const data = { kind: 'chore', choreId: occ.chore_id, dueAt: occ.due_at, path: '/today' };
+        const send = (at: Date, key: string, title: string) => {
+          if (!isDue(at, now, prefs, tz, work)) return;
+          messages.push({ key, channelId: 'chores', categoryId: 'chore', title, body, data });
+        };
+        const special = chore.kind.startsWith('weekend_prep');
+        if (occ.snoozed_until) {
+          send(new Date(occ.snoozed_until), `${occ.id}:snooze:${occ.snoozed_until}`, chore.title);
+        } else {
+          for (const offset of special ? [0] : reminderOffsets(chore.reminders)) {
+            const at = new Date(due.getTime() - offset * 60_000);
+            if (offset === 0) send(at, occ.id, chore.title);
+            else send(at, `${occ.id}:before:${offset}`, `${chore.title} ${dueIn(due, now, tz)}`);
+          }
+        }
+        // Remind until done: repeats after the due time (or the snooze), six at most.
+        const nag = chore.nag_minutes;
+        if (!special && nag && nag >= 5) {
+          const from = new Date(occ.snoozed_until ?? occ.due_at).getTime();
+          for (let k = 1; k <= NAG_MAX; k += 1) {
+            send(
+              new Date(from + k * nag * 60_000),
+              `${occ.id}:nag:${k}${occ.snoozed_until ? `:${occ.snoozed_until}` : ''}`,
+              `Still to do: ${chore.title}`,
+            );
+          }
+        }
+      }
+    }
+
+    // Car dates: from 9:00 on each reminder day (held by quiet and work hours like the rest) --
+    const features =
+      (settings?.preferences as { features?: Record<string, unknown> } | null)?.features ?? {};
+    const today = parts(now, tz);
+    if (features.car !== false && minutes(today.time) >= CAR_REMINDER_MINUTES) {
+      const { data: deadlines } = await admin
+        .from('car_deadlines')
+        .select('id, car_id, title, detail, due_on, window_from, remind_days, cars(archived_at)')
+        .eq('user_id', userId)
+        .is('done_at', null);
+      for (const d of deadlines ?? []) {
+        const car = (Array.isArray(d.cars) ? d.cars[0] : d.cars) as {
+          archived_at: string | null;
+        } | null;
+        if (d.car_id && (!car || car.archived_at)) continue;
+        const days = Array.isArray(d.remind_days) ? (d.remind_days as unknown[]) : [];
+        const remindToday = days.some(
+          (n) => Number.isInteger(n) && addDays(d.due_on as string, -(n as number)) === today.date,
+        );
+        if (!remindToday) continue;
+        const text = carReminderText(
+          d as { title: string; detail: string | null; due_on: string; window_from: string | null },
+          today.date,
+        );
         messages.push({
-          key,
-          channelId: 'chores',
-          categoryId: 'chore',
-          title: chore.title,
-          body: `${local.time}–${end}${chore.checklist?.length ? `. ${chore.checklist.join(', ')}.` : '. Scheduled in your Pocket Home tasks.'}`,
-          data: { kind: 'chore', choreId: occ.chore_id, dueAt: occ.due_at, path: '/today' },
+          key: `${d.id}:car:${today.date}`,
+          channelId: 'car',
+          title: text.title,
+          body: text.body,
+          data: {
+            kind: 'car',
+            deadlineId: d.id,
+            path: d.car_id ? `/car/${d.car_id}` : '/car',
+          },
         });
       }
     }

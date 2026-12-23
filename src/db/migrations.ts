@@ -157,7 +157,55 @@ create table location_art (
 /** v4: what each person chose to see (server 20261218120000). */
 const v4 = `alter table household_settings add column preferences text;`;
 
-const migrations: string[] = [v1, v2, v3, v4];
+/** v5: task reminders, remind until done, items a task uses, removed default tasks (server 20261220120000). */
+const v5 = `
+alter table chores add column reminders text;
+alter table chores add column nag_minutes integer;
+alter table chores add column supplies text not null default '[]';
+alter table chores add column removed_at text;
+alter table chore_occurrences add column supplies_used text;
+`;
+
+/** v6: cars, their documents, costs and deadlines (server 20261220130000). */
+const v6 = `
+create table cars (
+  id text primary key, user_id text not null, name text not null, plate text, make text,
+  model text, vin text, first_registration text, category text, fuel text, engine_cc integer,
+  power_kw integer, look text, odometer_km integer, odometer_on text, pickerl_due text,
+  service_due_on text, service_due_km integer, service_every_months integer,
+  service_every_km integer, insurer text, policy_no text, insurance_renews_on text,
+  premium_cents integer, premium_period text, vignette_kind text, vignette_until text,
+  plate_kind text not null default 'normal', wunsch_until text, plates_deposited_on text,
+  tyres text not null default '{}', kit text not null default '{}',
+  warranties text not null default '[]', notes text, sort_order integer not null default 0,
+  archived_at text, created_at text not null, updated_at text not null
+);
+create table car_documents (
+  id text primary key, user_id text not null, car_id text not null, kind text not null,
+  title text, image_path text, doc_date text, fields text not null default '{}',
+  amount_cents integer, odometer_km integer, quote_id text, created_at text not null,
+  updated_at text not null
+);
+create index car_documents_car_idx on car_documents (car_id);
+create table car_costs (
+  id text primary key, user_id text not null, car_id text not null, kind text not null,
+  spent_on text not null, amount_cents integer not null, odometer_km integer, litres real,
+  kwh real, note text, document_id text, created_at text not null
+);
+create index car_costs_car_idx on car_costs (car_id, spent_on);
+create table car_deadlines (
+  id text primary key, user_id text not null, car_id text, kind text not null,
+  title text not null, detail text, due_on text not null, window_from text, due_km integer,
+  remind_days text not null default '[30,7,0]', auto integer not null default 0, done_at text,
+  created_at text not null, updated_at text not null
+);
+create index car_deadlines_due_idx on car_deadlines (due_on);
+`;
+
+/** v7: when each task was added (server 20261220140000). */
+const v7 = `alter table chores add column created_at text;`;
+
+const migrations: string[] = [v1, v2, v3, v4, v5, v6, v7];
 
 export function migrate(db: SQLiteDatabase): void {
   const row = db.getFirstSync<{ user_version: number }>('pragma user_version');

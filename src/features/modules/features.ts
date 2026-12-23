@@ -63,6 +63,13 @@ export const FEATURES = [
     label: 'Money',
     description: 'Receipts, spending and budgets.',
   },
+  {
+    id: 'car',
+    group: 'pages',
+    label: 'Car',
+    description:
+      'Your cars with their documents, Pickerl, service and insurance dates and running costs. Shows as a card on Home.',
+  },
   // Today
   {
     id: 'today.progress',

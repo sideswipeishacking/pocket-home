@@ -7,6 +7,8 @@ import { completeOccurrence, reopenOccurrence } from '@/features/chores/repo';
 import { localTime } from '@/features/chores/rules';
 import { colors, space, touchTarget } from '@/theme';
 
+import { SuppliesLine } from './SuppliesLine';
+
 const statusWord = { done: 'Done', skipped: 'Skipped', snoozed: 'Snoozed', open: 'To do' } as const;
 
 /**
@@ -49,6 +51,7 @@ export function OccurrenceRow({
         <AppText variant="caption" tone="secondary" numberOfLines={2}>
           {`${statusWord[occ.status]} · ${occ.reason}`}
         </AppText>
+        {occ.supplies.length > 0 && !done ? <SuppliesLine supplies={occ.supplies} /> : null}
       </Pressable>
     </View>
   );

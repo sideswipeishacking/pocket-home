@@ -20,6 +20,10 @@ export type Rule =
       startMonth: number;
     }
   | { type: 'every_n_days'; days: number; time: string }
+  /** A day of the month (a day past the month's end means its last day). */
+  | { type: 'monthly_day'; day: number; time: string; everyMonths: number; startMonth: number }
+  /** One time only. */
+  | { type: 'once'; date: string; time: string }
   | { type: 'collection'; eveningTime: string; morningTime: string };
 
 export type ScheduleContext = {
@@ -67,6 +71,7 @@ export type Occurrence = {
 };
 
 const TIME = /^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 export function hhmm(time: string): string {
   const match = TIME.exec(time);
@@ -131,6 +136,23 @@ export function parseRule(value: unknown): Rule | null {
       return int(r.days, 1, 365) && time(r.time)
         ? { type: 'every_n_days', days: r.days as number, time: r.time as string }
         : null;
+    case 'monthly_day':
+      return int(r.day, 1, 31) &&
+        time(r.time) &&
+        int(r.everyMonths, 1, 12) &&
+        int(r.startMonth, 1, 12)
+        ? {
+            type: 'monthly_day',
+            day: r.day as number,
+            time: r.time as string,
+            everyMonths: r.everyMonths as number,
+            startMonth: r.startMonth as number,
+          }
+        : null;
+    case 'once':
+      return typeof r.date === 'string' && DATE.test(r.date) && time(r.time)
+        ? { type: 'once', date: r.date, time: r.time as string }
+        : null;
     case 'collection':
       return time(r.eveningTime) && time(r.morningTime)
         ? {
@@ -142,6 +164,12 @@ export function parseRule(value: unknown): Rule | null {
     default:
       return null;
   }
+}
+
+/** Days in the month of a yyyy-MM-dd date. */
+export function daysInMonth(date: string): number {
+  const [y, m] = date.split('-').map(Number);
+  return new Date(Date.UTC(y ?? 1970, m ?? 1, 0)).getUTCDate();
 }
 
 /** Calendar arithmetic on yyyy-MM-dd strings (UTC based, so no time zone can shift the day). */
@@ -188,6 +216,13 @@ const DAY_NAMES = [
 ];
 export const dayName = (weekday: number) => DAY_NAMES[weekday] ?? '';
 const ORDINALS = ['', 'first', 'second', 'third', 'fourth', 'fifth'];
+
+/** 1 → "1st", 22 → "22nd". */
+export function ordinalDay(n: number): string {
+  const tens = n % 100;
+  if (tens >= 11 && tens <= 13) return `${n}th`;
+  return `${n}${['th', 'st', 'nd', 'rd'][n % 10] ?? 'th'}`;
+}
 
 /** Start assumed for work days saved before work times had a start (shown as such in Settings). */
 export const DEFAULT_WORK_START = '08:00';
@@ -323,6 +358,21 @@ function occurrenceOn(
       const every = rule.everyMonths === 1 ? 'every month' : `every ${rule.everyMonths} months`;
       return [at(rule.time, `The ${ORDINALS[rule.nth]} ${dayName(rule.weekday)}, ${every}`)];
     }
+    case 'monthly_day': {
+      const month = Number(date.slice(5, 7));
+      if (
+        (((month - rule.startMonth) % rule.everyMonths) + rule.everyMonths) % rule.everyMonths !==
+        0
+      )
+        return [];
+      const day = Math.min(rule.day, daysInMonth(date));
+      if (Number(date.slice(8, 10)) !== day) return [];
+      const every = rule.everyMonths === 1 ? 'every month' : `every ${rule.everyMonths} months`;
+      const which = day === rule.day ? `On the ${ordinalDay(rule.day)}` : 'On the last day';
+      return [at(rule.time, `${which}, ${every}`)];
+    }
+    case 'once':
+      return date === rule.date ? [at(rule.time, `Once, on ${rule.date}`)] : [];
     case 'every_n_days': {
       if (!chore.anchor_date) return [];
       const diff = daysBetween(chore.anchor_date, date);
@@ -423,7 +473,13 @@ export function describeRule(
         rule.everyMonths === 1 ? 'of every month' : `every ${rule.everyMonths} months`
       } at ${hhmm(rule.time)}`;
     case 'every_n_days':
-      return `Every ${rule.days} days at ${hhmm(rule.time)}`;
+      return `${rule.days === 1 ? 'Every day' : `Every ${rule.days} days`} at ${hhmm(rule.time)}`;
+    case 'monthly_day':
+      return `${rule.day >= 29 ? `The ${ordinalDay(rule.day)} (or the month's last day)` : `The ${ordinalDay(rule.day)}`} ${
+        rule.everyMonths === 1 ? 'of every month' : `every ${rule.everyMonths} months`
+      } at ${hhmm(rule.time)}`;
+    case 'once':
+      return `Once, ${rule.date} at ${hhmm(rule.time)}`;
     case 'collection':
       return `${hhmm(rule.eveningTime)} the evening before, ${hhmm(rule.morningTime)} on the day if not ready`;
   }

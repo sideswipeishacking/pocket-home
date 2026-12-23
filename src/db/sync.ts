@@ -164,6 +164,9 @@ const TIMESTAMP_COLUMNS = new Set([
   'resolved_at',
   'notified_at',
   'eaten_at',
+  'removed_at',
+  'archived_at',
+  'done_at',
 ]);
 
 /** Postgres sends "…+00:00" with microseconds; the device writes "…Z". One format keeps string order = time order. */

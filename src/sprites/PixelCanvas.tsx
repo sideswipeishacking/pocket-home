@@ -7,8 +7,8 @@ import {
   type SkColor,
   type SkPicture,
 } from '@shopify/react-native-skia';
-import { memo, useMemo } from 'react';
-import { PixelRatio, View } from 'react-native';
+import { memo, useEffect, useMemo, useState } from 'react';
+import { PixelRatio, Platform, View } from 'react-native';
 
 import type { PixelCanvasProps } from './PixelCanvas.types';
 import type { PixelRect } from './rects';
@@ -55,14 +55,32 @@ export function pixelPicture(rects: readonly PixelRect[], unit: number): SkPictu
   return createPicture((canvas) => drawPixelRects(canvas, rects, unit));
 }
 
+/**
+ * On Android a canvas on a screen that is still sliding in can draw its first frame before its
+ * view is attached to the window ("SurfaceTexture is not attached"). That frame is partly lost,
+ * and a still picture is never drawn again, so half the art stays blank. Draw once more after
+ * the screen has settled.
+ */
+const SETTLE_MS = 450;
+function useSettledRedraw(): number {
+  const [pass, setPass] = useState(0);
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const timer = setTimeout(() => setPass(1), SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  return pass;
+}
+
 /** One static piece of pixel art in its own Skia canvas (recorded once as a picture). */
 function PixelCanvasImpl({ rects, width, height, unit, style }: PixelCanvasProps) {
   const picture = useMemo(() => pixelPicture(rects, unit), [rects, unit]);
+  const pass = useSettledRedraw();
   const size = { width: width * unit, height: height * unit };
   return (
     <View style={[size, style]} aria-hidden pointerEvents="none">
       <Canvas style={size}>
-        <Picture picture={picture} />
+        <Picture key={pass} picture={picture} />
       </Canvas>
     </View>
   );

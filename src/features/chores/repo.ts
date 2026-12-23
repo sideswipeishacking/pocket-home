@@ -1,5 +1,5 @@
 /** Chores: the computed schedule joined with what was done, and the edits behind Settings. */
-import { asc, desc, eq, isNotNull } from 'drizzle-orm';
+import { and, asc, desc, eq, isNotNull, isNull } from 'drizzle-orm';
 
 import { getDb } from '@/db/client';
 import { newId, nowIso, stableId } from '@/db/ids';
@@ -11,6 +11,7 @@ import {
   wasteTypes,
   type Chore,
   type ChoreOccurrence,
+  type ChoreSupply,
 } from '@/db/schema';
 import { readChores, readPrefs, readScheduleContext } from '@/features/household/context';
 import { taskKindShown } from '@/features/modules/features';
@@ -20,11 +21,16 @@ import type { XpSummary } from '@/features/rewards/xp';
 import { currentUserId } from '@/lib/user';
 
 import { addDays, localDate, scheduleBetween, type Occurrence, type Rule } from './rules';
+import { returnSupplies, takeSupplies } from './supplies';
 
 export type ScheduledItem = Occurrence & {
   record: ChoreOccurrence | null;
   status: 'done' | 'skipped' | 'snoozed' | 'open';
   checklist: string[];
+  supplies: ChoreSupply[];
+  /** Minutes before the due time (null: at the time only). */
+  reminders: number[] | null;
+  nagMinutes: number | null;
 };
 
 function recordKey(choreId: string, dueAt: string) {
@@ -61,7 +67,16 @@ export function querySchedule(from: Date, to: Date): ScheduledItem[] {
         : record?.snoozed_until && record.snoozed_until > nowIso()
           ? 'snoozed'
           : 'open';
-    return { ...occ, record, status, checklist: byId.get(occ.choreId)?.checklist ?? [] };
+    const chore = byId.get(occ.choreId);
+    return {
+      ...occ,
+      record,
+      status,
+      checklist: chore?.checklist ?? [],
+      supplies: chore?.supplies ?? [],
+      reminders: chore?.reminders ?? null,
+      nagMinutes: chore?.nag_minutes ?? null,
+    };
   });
 }
 
@@ -74,6 +89,28 @@ export function queryToday(now = new Date()) {
   return querySchedule(start, end).filter((o) => o.date === today);
 }
 
+/**
+ * Ticking a task off takes its items out of the inventory (once per occurrence); unticking gives
+ * back exactly what was taken. Returns the stock changes and the occurrence's new record of it.
+ */
+function supplyChanges(
+  choreId: string,
+  wasDone: boolean,
+  willBeDone: boolean,
+  used: ChoreOccurrence['supplies_used'],
+): { changes: Change[]; supplies_used?: ChoreOccurrence['supplies_used'] } {
+  if (!wasDone && willBeDone && !used) {
+    const chore = getDb().select().from(chores).where(eq(chores.id, choreId)).get();
+    if (!chore || chore.supplies.length === 0) return { changes: [] };
+    const taken = takeSupplies(chore.supplies);
+    return { changes: taken.changes, supplies_used: taken.used };
+  }
+  if (wasDone && !willBeDone && used) {
+    return { changes: returnSupplies(used), supplies_used: null };
+  }
+  return { changes: [] };
+}
+
 async function upsertRecord(
   occ: Pick<Occurrence, 'choreId' | 'dueAt'>,
   values: Partial<ChoreOccurrence>,
@@ -82,14 +119,23 @@ async function upsertRecord(
   const existing = getDb()
     .select()
     .from(choreOccurrences)
-    .all()
-    .find((r) => r.chore_id === occ.choreId && r.due_at === dueAt);
+    .where(and(eq(choreOccurrences.chore_id, occ.choreId), eq(choreOccurrences.due_at, dueAt)))
+    .get();
+  const wasDone = !!existing?.completed_at;
+  const willBeDone = 'completed_at' in values ? !!values.completed_at : wasDone;
+  const supplies = supplyChanges(occ.choreId, wasDone, willBeDone, existing?.supplies_used ?? null);
+  const next =
+    'supplies_used' in supplies ? { ...values, supplies_used: supplies.supplies_used } : values;
   if (existing) {
-    commit([{ entity: 'chore_occurrences', op: 'patch', key: { id: existing.id }, values }]);
+    commit([
+      { entity: 'chore_occurrences', op: 'patch', key: { id: existing.id }, values: next },
+      ...supplies.changes,
+    ]);
     return;
   }
   const id = await stableId(recordKey(occ.choreId, dueAt));
   commit([
+    ...supplies.changes,
     {
       entity: 'chore_occurrences',
       op: 'put',
@@ -102,7 +148,8 @@ async function upsertRecord(
         skipped_at: null,
         checklist_done: [],
         snoozed_until: null,
-        ...values,
+        supplies_used: null,
+        ...next,
       },
     },
   ]);
@@ -274,8 +321,36 @@ export async function materialiseForPush(now = new Date()): Promise<void> {
 
 // Editing ----------------------------------------------------------------------------------
 
+/** The household's tasks, without removed default tasks. */
 export function queryChores(): Chore[] {
-  return getDb().select().from(chores).orderBy(asc(chores.sort_order)).all();
+  return getDb()
+    .select()
+    .from(chores)
+    .where(isNull(chores.removed_at))
+    .orderBy(asc(chores.sort_order))
+    .all();
+}
+
+/** Default tasks the household removed; they can be brought back. */
+export function queryRemovedChores(): Chore[] {
+  return getDb()
+    .select()
+    .from(chores)
+    .where(isNotNull(chores.removed_at))
+    .orderBy(asc(chores.sort_order))
+    .all();
+}
+
+/** Tasks that came with the app (as opposed to ones the household added). */
+export const isDefaultChore = (chore: Pick<Chore, 'kind'>) => chore.kind !== 'custom';
+
+/** Removes a default task: no reminders, not on Today; it can be restored with its history. */
+export function removeChore(id: string) {
+  commit([{ entity: 'chores', op: 'patch', key: { id }, values: { removed_at: nowIso() } }]);
+}
+
+export function restoreChore(id: string) {
+  commit([{ entity: 'chores', op: 'patch', key: { id }, values: { removed_at: null } }]);
 }
 
 export function updateChore(
@@ -290,35 +365,56 @@ export function updateChore(
       | 'anchor_date'
       | 'window_minutes'
       | 'preferred_time'
+      | 'reminders'
+      | 'nag_minutes'
+      | 'supplies'
     >
   >,
 ) {
   commit([{ entity: 'chores', op: 'patch', key: { id }, values }]);
 }
 
-export function addChore(title: string, rule: Rule, anchorDate: string | null) {
-  const all = queryChores();
+export type NewChore = {
+  title: string;
+  rule: Rule;
+  anchorDate: string | null;
+  reminders?: number[] | null;
+  nagMinutes?: number | null;
+  supplies?: ChoreSupply[];
+  checklist?: string[];
+  windowMinutes?: number;
+};
+
+export function addChore(input: NewChore): string {
+  const all = getDb().select().from(chores).all();
+  const id = newId();
   commit([
     {
       entity: 'chores',
       op: 'put',
       row: {
-        id: newId(),
+        id,
         user_id: currentUserId(),
-        title: title.trim(),
+        title: input.title.trim(),
         cadence: 'custom',
         interval_days: null,
-        anchor_date: anchorDate,
-        preferred_time: 'time' in rule ? rule.time : null,
-        window_minutes: 30,
+        anchor_date: input.anchorDate,
+        preferred_time: 'time' in input.rule ? input.rule.time : null,
+        window_minutes: input.windowMinutes ?? 30,
         is_active: true,
         kind: 'custom',
-        rule,
-        checklist: [],
+        rule: input.rule,
+        checklist: input.checklist ?? [],
         sort_order: Math.max(0, ...all.map((c) => c.sort_order)) + 10,
+        reminders: input.reminders ?? null,
+        nag_minutes: input.nagMinutes ?? null,
+        supplies: input.supplies ?? [],
+        removed_at: null,
+        created_at: nowIso(),
       },
     },
   ]);
+  return id;
 }
 
 export function deleteChore(id: string) {

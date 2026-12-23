@@ -127,6 +127,25 @@ export default function RootLayout() {
                     name="art/[locationId]"
                     options={{ ...stackHeader, title: 'Room art' }}
                   />
+                  <Stack.Screen name="car/index" options={{ ...stackHeader, title: 'Car' }} />
+                  <Stack.Screen name="car/[id]" options={{ ...stackHeader, title: 'Car' }} />
+                  <Stack.Screen
+                    name="car/edit"
+                    options={{ ...stackHeader, title: 'Car details' }}
+                  />
+                  <Stack.Screen
+                    name="car/look"
+                    options={{ ...stackHeader, title: 'Car picture' }}
+                  />
+                  <Stack.Screen name="car/scan" options={{ ...stackHeader, title: 'Document' }} />
+                  <Stack.Screen
+                    name="car/costs"
+                    options={{ ...stackHeader, title: 'Running costs' }}
+                  />
+                  <Stack.Screen
+                    name="car/chargers"
+                    options={{ ...stackHeader, title: 'Chargers' }}
+                  />
                 </Stack.Protected>
                 <Stack.Protected guard={status !== 'signedIn'}>
                   <Stack.Screen name="(auth)" />

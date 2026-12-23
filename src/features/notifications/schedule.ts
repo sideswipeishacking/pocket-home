@@ -7,10 +7,21 @@ import * as Notifications from 'expo-notifications';
 import { Platform } from 'react-native';
 
 import { openAlerts, forecastsByProduct } from '@/features/alerts/repo';
+import { reminderDates } from '@/features/car/deadlines';
+import { queryDeadlines } from '@/features/car/repo';
+import { reminderText } from '@/features/car/status';
 import type { AlertToSend } from '@/features/alerts/repo';
+import { NAG_HORIZON_MS, dueWhen, nagTimes, reminderOffsets } from '@/features/chores/reminders';
 import { querySchedule, weekendPrep } from '@/features/chores/repo';
+import {
+  missingSupplies,
+  missingText,
+  supplyStatus,
+  type SupplyStatus,
+} from '@/features/chores/supplies';
 import { afterWork, atLocal, addDays, hhmm, localDate, localTime } from '@/features/chores/rules';
 import { readPrefs, readScheduleContext } from '@/features/household/context';
+import { featureOn } from '@/features/modules/useFeatures';
 import { currentUserId } from '@/lib/user';
 
 import { afterQuietHours } from './quiet';
@@ -24,6 +35,7 @@ import {
 
 const HORIZON_DAYS = 14;
 const MAX_PENDING = 60;
+const CAR_REMINDER_TIME = '09:00';
 
 export type PlannedNotification = {
   identifier: string;
@@ -50,6 +62,17 @@ export function planNotifications(now = new Date()): PlannedNotification[] {
   const until = new Date(now.getTime() + HORIZON_DAYS * 86_400_000);
   const schedule = querySchedule(now, until);
   const prep = weekendPrep(now);
+  // What each task is missing from the inventory (the same for all its occurrences).
+  const missingByChore = new Map<string, SupplyStatus[]>();
+  const missingFor = (occ: (typeof schedule)[number]) => {
+    if (occ.supplies.length === 0) return [];
+    let missing = missingByChore.get(occ.choreId);
+    if (!missing) {
+      missing = missingSupplies(supplyStatus(occ.supplies));
+      missingByChore.set(occ.choreId, missing);
+    }
+    return missing;
+  };
 
   for (const occ of schedule) {
     if (occ.status === 'done' || occ.status === 'skipped') continue;
@@ -94,17 +117,90 @@ export function planNotifications(now = new Date()): PlannedNotification[] {
       if (prep.unfinished.length === 0 || occ.date < addDays(prep.saturday, -2)) continue;
       body = `Still open: ${prep.unfinished.slice(0, 6).join('; ')}${prep.unfinished.length > 6 ? '…' : ''}`;
     }
-    if (occ.checklist.length > 0 && !occ.kind.startsWith('weekend_prep'))
-      body = `${body} ${occ.checklist.join(', ')}.`;
-    planned.push({
-      identifier: `chore:${occ.choreId}:${occ.dueAt.toISOString()}`,
-      at,
-      channel: 'chores',
+    const special = occ.kind.startsWith('weekend_prep');
+    if (occ.checklist.length > 0 && !special) body = `${body} ${occ.checklist.join(', ')}.`;
+    const missing = special ? [] : missingFor(occ);
+    if (missing.length > 0) body = `${body} Missing: ${missingText(missing)}.`;
+    const id = `chore:${occ.choreId}:${occ.dueAt.toISOString()}`;
+    const chore = {
+      channel: 'chores' as const,
       category: CATEGORIES.chore,
-      title: occ.title,
-      body,
       data: { kind: 'chore', ...base, path: '/today' },
-    });
+    };
+    if (special || occ.status === 'snoozed') {
+      planned.push({ ...chore, identifier: id, at, title: occ.title, body });
+    } else {
+      // The task's own reminders: at the due time and/or set times before it.
+      const offsets = reminderOffsets(occ.reminders);
+      const dueTime = localTime(occ.dueAt, tz);
+      for (const offset of offsets) {
+        const when = new Date(occ.dueAt.getTime() - offset * 60_000);
+        if (offset === 0) {
+          planned.push({ ...chore, identifier: id, at: when, title: occ.title, body });
+          continue;
+        }
+        const due = dueWhen(occ.dueAt, when, occ.date, localDate(when, tz), dueTime);
+        planned.push({
+          ...chore,
+          identifier: `${id}:-${offset}`,
+          at: when,
+          title: `${occ.title} ${due}`,
+          body: `${occ.reason}.${occ.checklist.length > 0 ? ` ${occ.checklist.join(', ')}.` : ''}${
+            missing.length > 0
+              ? ` Missing: ${missingText(missing)}. Add it to your list from the task.`
+              : ''
+          }`,
+        });
+      }
+      // Missing items and no reminder half a day ahead: a heads-up a day before, to buy them.
+      if (missing.length > 0 && !offsets.some((o) => o >= 720)) {
+        const when = new Date(occ.dueAt.getTime() - 86_400_000);
+        planned.push({
+          ...chore,
+          identifier: `${id}:supplies`,
+          at: when,
+          title: `Missing for ${occ.title}`,
+          body: `Due ${dueWhen(occ.dueAt, when, occ.date, localDate(when, tz), dueTime)}. Missing: ${missingText(missing)}. Add it to your list from the task.`,
+          data: { ...chore.data, path: '/tasks' },
+        });
+      }
+    }
+    // Remind until done: repeats after the due time (or the snooze), soon occurrences only.
+    if (!special && occ.nagMinutes && occ.dueAt.getTime() - now.getTime() < NAG_HORIZON_MS) {
+      nagTimes(at, occ.nagMinutes).forEach((when, i) => {
+        planned.push({
+          ...chore,
+          identifier: `${id}:nag${i + 1}`,
+          at: when,
+          title: `Still to do: ${occ.title}`,
+          body,
+        });
+      });
+    }
+  }
+
+  // Car dates: at 9:00 on each reminder day (moved like the others by work and quiet hours).
+  if (featureOn('car')) {
+    const today = localDate(now, tz);
+    const last = addDays(today, HORIZON_DAYS);
+    for (const deadline of queryDeadlines()) {
+      for (const on of reminderDates(deadline, today)) {
+        if (on > last) break;
+        const text = reminderText(deadline, on);
+        planned.push({
+          identifier: `car:${deadline.id}:${on}`,
+          at: atLocal(on, CAR_REMINDER_TIME, tz),
+          channel: 'car',
+          title: text.title,
+          body: text.body,
+          data: {
+            kind: 'car',
+            deadlineId: deadline.id,
+            path: deadline.car_id ? `/car/${deadline.car_id}` : '/car',
+          },
+        });
+      }
+    }
   }
 
   // One digest a day, only when there is something to report.

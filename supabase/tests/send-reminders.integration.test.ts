@@ -136,6 +136,140 @@ describe('send-reminders', () => {
     expect(sent.data).toHaveLength(2);
   });
 
+  it("sends a task's own reminders before it is due and repeats until done", async () => {
+    const tag = randomUUID().slice(0, 4);
+    const insert = async (title: string, extra: Record<string, unknown>, dueInMinutes: number) => {
+      const c = await admin
+        .from('chores')
+        .insert({
+          user_id: userId,
+          title,
+          cadence: 'custom',
+          window_minutes: 20,
+          kind: 'custom',
+          ...extra,
+        })
+        .select('id')
+        .single();
+      expect(c.error).toBeNull();
+      await admin.from('chore_occurrences').insert({
+        user_id: userId,
+        chore_id: c.data!.id,
+        due_at: new Date(Date.now() + dueInMinutes * 60_000).toISOString(),
+      });
+    };
+    // An hour before: due in 50 minutes, so that reminder went off 10 minutes ago.
+    await insert(`Before ${tag}`, { reminders: [60] }, 50);
+    // Every 15 minutes until done: due 40 minutes ago, the second repeat is 10 minutes old.
+    await insert(`Nag ${tag}`, { reminders: [], nag_minutes: 15 }, -40);
+    // A removed default task sends nothing.
+    await insert(`Removed ${tag}`, { kind: 'windows', removed_at: new Date().toISOString() }, -2);
+
+    const first = await run();
+    const titles = (first.json.preview ?? [])
+      .filter((p) => p.user === userId)
+      .map((p) => p.title)
+      .sort();
+    expect(titles).toEqual([`Before ${tag} in 50 min`, `Still to do: Nag ${tag}`].sort());
+    const again = await run();
+    expect((again.json.preview ?? []).filter((p) => p.user === userId)).toEqual([]);
+  });
+
+  it('sends car dates on their reminder days, from 9:00, once', async () => {
+    const tag = randomUUID().slice(0, 4);
+    const viennaDate = (days: number) =>
+      new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Vienna' }).format(
+        new Date(Date.now() + days * 86_400_000),
+      );
+    const viennaHour = Number(
+      new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'Europe/Vienna',
+        hour: '2-digit',
+        hourCycle: 'h23',
+      }).format(new Date()),
+    );
+    // Skip close to midnight, where "in 7 days" could cross a date line between steps.
+    if (viennaHour === 23) return;
+    const cars = await admin
+      .from('cars')
+      .insert([
+        { user_id: userId, name: `Golf ${tag}` },
+        { user_id: userId, name: `Old ${tag}`, archived_at: new Date().toISOString() },
+      ])
+      .select('id, name');
+    expect(cars.error).toBeNull();
+    const golf = cars.data!.find((c) => c.name === `Golf ${tag}`)!.id as string;
+    const old = cars.data!.find((c) => c.name === `Old ${tag}`)!.id as string;
+    const deadline = (values: Record<string, unknown>) => ({
+      user_id: userId,
+      kind: 'custom',
+      remind_days: [7],
+      ...values,
+    });
+    const inserted = await admin.from('car_deadlines').insert([
+      deadline({
+        car_id: golf,
+        kind: 'pickerl',
+        title: `Pickerl for Golf ${tag}`,
+        detail: 'Can be done from 1 Jan.',
+        due_on: viennaDate(7),
+        remind_days: [30, 7, 0],
+      }),
+      // A driving licence has no car.
+      deadline({
+        car_id: null,
+        kind: 'licence',
+        title: `Licence ${tag}`,
+        due_on: viennaDate(14),
+        remind_days: [180, 60, 14],
+      }),
+      // Not a reminder day, done, or a sold car: nothing.
+      deadline({ car_id: golf, title: `Later ${tag}`, due_on: viennaDate(10) }),
+      deadline({
+        car_id: golf,
+        title: `Done ${tag}`,
+        due_on: viennaDate(7),
+        done_at: new Date().toISOString(),
+      }),
+      deadline({ car_id: old, title: `Sold ${tag}`, due_on: viennaDate(7) }),
+    ]);
+    expect(inserted.error).toBeNull();
+
+    const first = await run();
+    const mine = (first.json.preview ?? []).filter((p) => p.user === userId);
+    if (viennaHour < 9) {
+      expect(mine).toEqual([]);
+      return;
+    }
+    expect(mine.map((p) => p.title).sort()).toEqual(
+      [`Pickerl for Golf ${tag}: in 7 days`, `Licence ${tag}: in 14 days`].sort(),
+    );
+    expect(mine.find((p) => p.title.startsWith('Pickerl'))?.body).toBe('Can be done from 1 Jan.');
+    const again = await run();
+    expect((again.json.preview ?? []).filter((p) => p.user === userId)).toEqual([]);
+
+    // With the Car page switched off, car dates stay quiet.
+    await admin
+      .from('sent_notifications')
+      .delete()
+      .eq('user_id', userId)
+      .like('occurrence_key', '%:car:%');
+    const settings = await admin
+      .from('household_settings')
+      .select('preferences')
+      .eq('user_id', userId)
+      .single();
+    const prefs = (settings.data?.preferences ?? {}) as { features?: Record<string, boolean> };
+    await admin
+      .from('household_settings')
+      .update({ preferences: { ...prefs, features: { ...prefs.features, car: false } } })
+      .eq('user_id', userId);
+    const off = await run();
+    expect((off.json.preview ?? []).filter((p) => p.user === userId)).toEqual([]);
+    await admin.from('household_settings').update({ preferences: prefs }).eq('user_id', userId);
+    await admin.from('car_deadlines').delete().eq('user_id', userId);
+  });
+
   it('holds everything while the household is at work', async () => {
     await admin
       .from('stock_alerts')
