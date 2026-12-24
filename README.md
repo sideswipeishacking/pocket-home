@@ -7,6 +7,9 @@ warns you before something runs out, and turns your shopping list into stock onc
 the shop. It also shows what you spent and reminds you of the jobs that come round every week.
 It runs on Android and iPhone, phones and tablets, and has widgets for your home screen.
 
+**[Download the Android app (APK)](https://github.com/sideswipeishacking/pocket-home/releases/latest/download/pocket-home.apk)**
+· [all releases](https://github.com/sideswipeishacking/pocket-home/releases)
+
 <p align="center">
   <img src="docs/guide/hero.png" alt="The four main screens: Today, Home, Shop and Money." width="100%">
 </p>
